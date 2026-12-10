@@ -1,37 +1,43 @@
 # AoRA Relight (test version)
 
-Automatic coloured lighting for a generated image. `AoRASceneLights` detects light sources (neon signs, lamps), relights the character with a native torch renderer, and `AoRALightRestore` puts that lighting back after repainting and upscaling. **See `NODE_REFERENCE.md` for a full explanation of every node and every setting.**
+**Version v0.1.0-alpha.1**
+
+Automatic coloured lighting for a generated image. `AoRASceneLights` detects light sources (neon signs, lamps), relights the character with a native torch renderer, and `AoRALightRestore` puts that lighting back after repainting and upscaling. **See [NODE_REFERENCE.md](NODE_REFERENCE.md) for a full explanation of every node and every setting.**
+
+It adjusts the lighting already present in the image. It does not rebuild the scene and does not reliably remove old lights or shadows.
 
 **This is a test version, not a final release.**
+
+![Example workflow](AoRA_exemple_txt2img_simple.png)
 
 ## Contents
 - `custom_nodes/ComfyUI-AoRA-Relight/`: the node pack (one Python file), declaring 4 nodes:
   - Simple nodes (start here): `AoRA Scene Lights` and `AoRA Light Restore (final step)`.
   - Advanced nodes: `AoRA Scene Lights Advanced` and `AoRA Light Restore Advanced (final step)`.
   - Python dependencies are the ones ComfyUI already ships (torch, numpy, scipy).
-- `NODE_REFERENCE.md`: what each node and each input does, and how to wire them.
-- `workflows/AoRA_exemple_txt2img_simple.json` and `AoRA_exemple_txt2img_simple.png`: minimal example using the **simple** nodes (text to image, KSampler, depth, normals, AoRA Scene Lights, AoRA Light Restore, save).
-
-## Installation
-1. Copy the folder `custom_nodes/ComfyUI-AoRA-Relight` of this repository into `ComfyUI/custom_nodes/` (so that its `__init__.py` ends up at `ComfyUI/custom_nodes/ComfyUI-AoRA-Relight/__init__.py`). Do not clone the whole repository into `custom_nodes`.
-2. For the example workflow: install the pack listed below.
-3. **Restart ComfyUI** (required after installing or updating the node), then reload the browser page.
-4. Open `workflows/AoRA_exemple_txt2img_simple.json` from the Workflows menu (or drag it into ComfyUI).
+- [`NODE_REFERENCE.md`](NODE_REFERENCE.md): what each node and each input does, and how to wire them.
+- `workflows/AoRA_exemple_txt2img_simple.json` and `AoRA_exemple_txt2img_simple.png`: minimal example using the **simple** node (text to image, KSampler, depth, normals, AoRA Scene Lights, save). Select a compatible diffusion model, text encoder and VAE in its loaders before running. Model weights are not included. This example is configured for Anima; other model families may require workflow changes.
 
 ## Requirements for the example workflow
 - A recent ComfyUI. The relighting nodes need no extra pack (torch, numpy and scipy ship with ComfyUI).
 - One node pack for the helper nodes: [comfyui_controlnet_aux](https://github.com/Fannovel16/comfyui_controlnet_aux) (DepthAnything V2 and DSINE normals). Install it with ComfyUI-Manager or `git clone` into `custom_nodes/`. Its models download on first run.
 - No LoRA is used.
 
+## Installation
+1. Copy the folder `custom_nodes/ComfyUI-AoRA-Relight` of this repository into `ComfyUI/custom_nodes/` (so that its `__init__.py` ends up at `ComfyUI/custom_nodes/ComfyUI-AoRA-Relight/__init__.py`). Do not clone the whole repository into `custom_nodes`.
+2. For the example workflow: install the pack listed under Requirements.
+3. **Restart ComfyUI** (required after installing or updating the node), then reload the browser page.
+4. Open `workflows/AoRA_exemple_txt2img_simple.json` from the Workflows menu (or drag it into ComfyUI).
+
 ## Use it in your own workflow
 The nodes are meant to be dropped into **your own** workflow; the example is only a starting point.
 1. Add **AoRA Scene Lights** right after the image is generated (or composed), before any repaint. Connect `image`, a DepthAnything V2 `depth` map and, if you can, DSINE `normal`.
 2. Add **AoRA Light Restore (final step)** at the very end of your chain, just before saving. Connect your final image to `image` and the `lit_image` output of Scene Lights to `reference`.
 3. If you do not repaint or upscale, you do not need Light Restore: the `lit_image` output is already the lit result.
-4. Optional masks (person, lamps / neon signs) make detection more reliable. See section 0 of `NODE_REFERENCE.md` for every connection.
+4. Optional masks (person, lamps / neon signs) make detection more reliable. See section 0 of [`NODE_REFERENCE.md`](NODE_REFERENCE.md) for every connection.
 
 ## Wiring
-**See section 0 of `NODE_REFERENCE.md` for exactly where each input connects.** In short: AoRA Scene Lights goes right after the image is generated; AoRA Light Restore is the **final step**, after repaint, upscaling and details, with `reference` = the `lit_image` output of Scene Lights. In the example workflow it is already wired:
+**See section 0 of [`NODE_REFERENCE.md`](NODE_REFERENCE.md) for exactly where each input connects.** In short: AoRA Scene Lights goes right after the image is generated; AoRA Light Restore is the **final step**, after repaint, upscaling and details, with `reference` = the `lit_image` output of Scene Lights. In your workflow, connect:
 - `AoRASceneLights`: `image` and `depth` are required; `normal` (DSINE), `exclude_mask` (person mask) and `light_mask` (SAM3 light sources) are optional (`normal` is used in the simple example; the two masks are not, but they make detection more reliable).
 - `AoRALightRestore`: `image` and `reference` are required (reference = output of `AoRASceneLights`); `mask` (person mask) is optional.
 - Optional helper nodes for better results: an Ultralytics person segmentation (`exclude_mask` and restore `mask`) and a SAM3 segmentation of lamps / neon signs (`light_mask`).

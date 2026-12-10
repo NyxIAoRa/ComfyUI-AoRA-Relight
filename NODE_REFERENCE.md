@@ -11,7 +11,7 @@ Like KSampler / KSamplerAdvanced in ComfyUI, there is a **simple** and an **adva
 | **AoRA Light Restore (final step)** (start here) | `AoRALightRestoreSimple` | 2 sliders |
 | AoRA Light Restore Advanced (final step) | `AoRALightRestore` | 3 sliders (strength, colour, radius) |
 
-The example `workflows/AoRA_exemple_txt2img_simple.json` uses the **simple** ones. With the same four values, the simple and advanced Scene Lights nodes give the same image (checked in this version).
+The example `workflows/AoRA_exemple_txt2img_simple.json` uses the simple Scene Lights node. With the same four values, the simple and advanced Scene Lights nodes give the same image (checked in this version).
 
 ---
 
@@ -54,7 +54,7 @@ The reference can be smaller or larger than `image` (for example after an upscal
 | Ultralytics detector provider (`segm/person_yolov8m-seg.pt`) -> SegmDetectorCombined_v2 | Scene Lights `exclude_mask` and Light Restore `mask` |
 | SAM3Segment (lamps / neon signs) | Scene Lights `light_mask` |
 
-The minimal wiring is `image` + `depth` for Scene Lights and `image` + `reference` for Light Restore; it was run in the example workflow, but without masks the detection is by contrast only and is less reliable.
+The minimal wiring is `image` + `depth` for Scene Lights and `image` + `reference` for Light Restore; the example workflow uses `image` + `depth` + `normal` for Scene Lights (without Light Restore). Without masks the detection is by contrast only and is less reliable.
 
 ---
 
@@ -65,7 +65,7 @@ The minimal wiring is `image` + `depth` for Scene Lights and `image` + `referenc
 **What it does, step by step**
 1. **Working size.** The image is scaled so that its long side is `max_side`; the result is scaled back at the end.
 2. **Geometry.** The depth map gives the relief. If a normal map is connected (`normal`, DSINE), the shading uses the estimated surface orientation; otherwise it uses normals derived from the depth.
-3. **Light detection.** With `light_mask` connected (SAM3 selecting lamps / neon signs / windows), only the lit parts of those regions count. Without it, bright and saturated areas are picked by contrast (`detect_percentile`). Pixels inside `exclude_mask` (the person) are never treated as sources. Close fragments are grouped into sources; at most `max_lights` are kept.
+3. **Light detection.** With `light_mask` connected (SAM3 selecting lamps / neon signs / windows), only the lit parts of those regions count. Without it, bright and saturated areas are picked by contrast (`detect_percentile`). Pixels inside `exclude_mask` (the person) are not treated as sources, except sources kept by `sam_over_person` (advanced node). Close fragments are grouped into sources; at most `max_lights` are kept.
 4. **Colour and power.** Each source's colour is measured on its coloured halo, not on its white core, then softened by `lamp_saturation`. Power depends on the size of the source and is multiplied by `light_strength`.
 5. **Extra lights (optional).** `offscreen_1..3` and `manual_lights` add lights you place yourself. Automatic detection never adds these.
 6. **Rendering (native).** Each lamp is an area light in front of the image (or at its own depth if `lamp_depth` > 0). The light on a pixel depends on distance (1/d²) and on the angle between the surface and the lamp. Contact shadows, ambient occlusion, bounce light and a specular highlight are added.
@@ -89,8 +89,8 @@ The minimal wiring is `image` + `depth` for Scene Lights and `image` + `referenc
 | `max_side` | 1536 | Working resolution (long side). |
 | `depth_scale` | 0.9 | Depth of the scene relative to its width: more volume and longer shadows when larger. |
 | `lamp_size` | 0.5 | Size of the lamps. Smaller = harder shadows. |
-| `exclude_mask` | | Person mask: never a light source. |
-| `normal` | | DSINE normal map (optional but used by the workflows). |
+| `exclude_mask` | | Person mask: not a light source (except with `sam_over_person`). Resized to the image if its aspect ratio matches (2 % tolerance), otherwise an error. |
+| `normal` | | DSINE normal map (optional). |
 | `normal_strength` | 0.8 | How much the normal map tilts the surfaces. Only with `normal`. |
 | `offscreen_1..3` / `_color` / `_power` | off / colours / 10 | Up to 3 manual extra lights outside the frame (`above`, `left`, `right`, `behind`, `front`), with a hex colour and a power. Off by default. |
 | `match_exposure` | on | Matches the mean brightness of the result to the original image. |
@@ -98,11 +98,11 @@ The minimal wiring is `image` + `depth` for Scene Lights and `image` + `referenc
 | `contact_shadows` | 0.7 | Contact shadows traced through the depth map (chin, arms, legs). 0 = off. |
 | `shadow_relief` | 2.5 | Relief exaggeration used for shadows and occlusion (depth maps are very flat). |
 | `ambient_occlusion` | 0.5 | Darkens folds and contact areas. 0 = off. |
-| `light_mask` | | Light sources selected by text with SAM3 (optional but used by the workflows). |
+| `light_mask` | | Light sources selected by text with SAM3 (optional). An empty mask (nothing found) falls back to contrast-based detection. Resized like `exclude_mask`. |
 | `bounce` | 0.3 | Approximate indirect bounce: the ambient light takes the blurred average colour of the scene. |
 | `specular` | 0.15 | Glossy highlight of the lamps. |
 | `roughness` | 0.5 | Highlight roughness: low = small, sharp highlight. |
-| `delight` | 0 | Removes part of the lighting already in the image before applying the new one. |
+| `delight` | 0 | Approximately attenuates broad lighting variations already in the image before applying the new one. It does not reliably remove the old lighting or shadows. |
 | `lamp_depth` | 0 | 0 = all lamps in front of the image plane; 1 = lamps at their own depth in the depth map. |
 | `lamp_saturation` | 0.5 | Colour saturation of detected lamps (1 = colour of the source, 0 = white). |
 | `shadow_floor` | 0.5 | Maximum darkening of a pixel (0.5 = at most 2x darker). Keeps the model's own shadows. |
@@ -138,6 +138,6 @@ The minimal wiring is `image` + `depth` for Scene Lights and `image` + `referenc
 5. **AoRA Light Restore** (final step): compares the final image with the output of step 2 (`reference`) and gives back the lighting.
 6. **Save**.
 
-The simple example in `workflows/` covers steps 1, 2, 5 and 6 only.
+The simple example in `workflows/` covers steps 1, 2 and 6 only (no repaint, so no Light Restore).
 
 Limits: a person mask that overflows onto the background gives wrong results; details can change during repaint and upscaling; tests are few (one image and one seed per scene).
