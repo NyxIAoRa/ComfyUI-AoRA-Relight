@@ -385,6 +385,7 @@ class AoRASceneLights:
             al_np = lm[0].detach().cpu().numpy().astype(np.float32)
             al_np = _fit_mask(al_np, h, w, "light_mask")
             if al_np.max() <= 0:
+                print("[AoRA Scene Lights] WARNING: Light mask is empty. Falling back to contrast-based detection. Check the segmentation prompt and mask.")
                 al_np = None  # SAM3 n'a rien trouve : on retombe sur la detection par contraste
         lamps = detect_lights(image[0].cpu(), d1, max_lights, detect_percentile, light_strength, depth_scale, w / h, exclude=ex, lamp_size=lamp_size, allow=al_np, lamp_saturation=lamp_saturation, merge_gap=merge_fragments, sam_over_person=sam_over_person) if max_lights > 0 else []
         for kind, col, pw in ((offscreen_1, offscreen_1_color, offscreen_1_power), (offscreen_2, offscreen_2_color, offscreen_2_power),
