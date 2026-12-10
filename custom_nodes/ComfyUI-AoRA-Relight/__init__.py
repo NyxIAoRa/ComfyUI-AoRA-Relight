@@ -359,9 +359,9 @@ class AoRASceneLights:
                 "background_influence": ("FLOAT", {"default": 0.4, "min": 0.0, "max": 1.0, "step": 0.05, "tooltip": "Share of the lighting applied to the background (1 = everywhere, 0 = character only). The light sources are mostly protected (depends on the highlights and on the person mask), not guaranteed untouched."}),
                 "merge_fragments": ("FLOAT", {"default": 0.0, "min": 0.0, "max": 0.2, "step": 0.005, "tooltip": "Experimental. Merges neighbouring fragments of the same hue that belong to one source (maximum gap as a fraction of the image). 0 = off. The energy of the fragments is kept."}),
                 "sam_over_person": ("BOOLEAN", {"default": False, "tooltip": "Experimental. Sources selected by SAM3 stay detected even when the person mask covers them (neon signs mistaken for part of the person)."}),
+                "flip_normal_x": ("BOOLEAN", {"default": False, "tooltip": "Flips the horizontal axis of the normals. Off by default; it does not fix every scene."}),
                 "light_mask_mode": (["assisted", "strict"], {"default": "assisted", "tooltip": "How light_mask is used. assisted (default): the mask plus any bright saturated pixel of the image. strict: only the lit pixels selected by the mask (fewer false sources, but lamps the mask misses are lost). Ignored without a light_mask."}),
                 "large_zones": ("BOOLEAN", {"default": False, "tooltip": "Experimental. Also looks for large bright saturated areas (big neon signs), which contrast-based detection can miss. Only used without a light_mask. May still pick coloured, brightly lit surfaces."}),
-                "flip_normal_x": ("BOOLEAN", {"default": False, "tooltip": "Flips the horizontal axis of the normals. Off by default; it does not fix every scene."}),
             },
         }
 
