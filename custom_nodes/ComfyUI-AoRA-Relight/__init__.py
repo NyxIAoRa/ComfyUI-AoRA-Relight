@@ -87,7 +87,11 @@ def render_native(image, normal, depth, lamps, ambient, zscale, strength, size, 
             Y = (1 - F.avg_pool2d(dm, 5, 1, 2)[0, 0]) * zscale * depth_mix
     else:
         d = F.interpolate(torch.from_numpy(depth)[None, None].float(), size=(rh, rw), mode="area")[0, 0]
-        d = F.avg_pool2d(d[None, None], 5, 1, 2)[0, 0]
+        k = max(5, (rw // 80) | 1)  # smoothing grows with resolution: 8-bit depth steps would otherwise show as contour-line stripes
+        d = d[None, None]
+        for _ in range(2):
+            d = F.avg_pool2d(F.pad(d, (k // 2,) * 4, mode="replicate"), k, 1)
+        d = d[0, 0]
         dm = d[None, None]
         Y = (1 - d) * zscale
         fx = torch.gradient(Y, spacing=(unit_w / rw,), dim=1)[0]
