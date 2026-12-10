@@ -50,3 +50,6 @@ Advanced node: `merge_fragments` (0 = off): no net benefit shown. `sam_over_pers
 
 ## License
 AoRA Relight (the code in `custom_nodes/ComfyUI-AoRA-Relight/`) is released under the GNU General Public License v3.0 (see `LICENSE`). The node packs and models used by the example workflow are not part of this repository and keep their own licenses and terms of use.
+
+## Credits
+Developed with the assistance of Claude. Decisions, validation and maintenance are handled by the AoRA team.
