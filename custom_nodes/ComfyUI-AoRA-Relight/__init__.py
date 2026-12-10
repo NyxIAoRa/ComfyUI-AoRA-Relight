@@ -432,6 +432,9 @@ class AoRASceneLights:
             print("[AoRA Scene Lights] exposure matching: linear gain x%.2f" % gain)
         base_lin = _to_linear(image[0].cpu())
         ratio = ((_to_linear(torch.from_numpy(lit)) + 0.01) / (base_lin + 0.01)).clamp(shadow_floor, 3.0)
+        hi = ((image[0].cpu().max(dim=-1).values - 0.70) / 0.20).clamp(0, 1)  # bright pixels (lamps, glowing signs) are never darkened by the new lighting, wherever they are
+        hi = (hi * hi * (3 - 2 * hi))[..., None]
+        ratio = ratio * (1 - hi) + ratio.clamp(min=1.0) * hi
         pm = torch.from_numpy(ex)[None, None]
         r_ = max(3, int(0.015 * max(h, w))) | 1
         pm = F.avg_pool2d(F.max_pool2d(pm, r_, 1, r_ // 2), r_, 1, r_ // 2)[0, 0]
