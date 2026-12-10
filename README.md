@@ -8,13 +8,6 @@ It adjusts the lighting already present in the image. It does not rebuild the sc
 
 **This is a test version, not a final release.**
 
-## Before / after
-Same seed and prompt, with and without **AoRA Scene Lights** (animated, alternating every 1.4 s), and a split view (left: without, right: with).
-
-![Without / with AoRA Scene Lights (animated)](docs/comparison.gif)
-
-![Split view: without (left) and with AoRA Scene Lights (right)](docs/comparison_split.png)
-
 ## Example workflow
 ![Example workflow](AoRA_exemple_txt2img_simple.png)
 
@@ -56,6 +49,8 @@ Advanced node: `merge_fragments` (0 = off): no net benefit shown. `sam_over_pers
 
 ## Known limits
 - Test version: few tests (one image and one seed per scene).
+- Detection is not reliable yet: some visible light sources can be missed, and reflections (for example on the floor) can be taken for lamps. On one test image, the two large neon signs were not detected without masks, while floor reflections were. See "Detection notes" in [NODE_REFERENCE.md](NODE_REFERENCE.md).
+- The effect can be subtle: on that same image the character got about 10 to 20 % brighter, mostly in blue, and the walls and floor did not change.
 - Without person and light masks, detection is by contrast only and is less reliable.
 - A person mask that overflows onto the background gives wrong results; use a tight mask.
 - Details can change during repaint and upscaling. The final restoration gives back the low-frequency light (brightness and colour), so neon signs regain contrast and glow; it does not reconstruct lost details.

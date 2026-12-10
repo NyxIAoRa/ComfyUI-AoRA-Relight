@@ -31,7 +31,7 @@ generation -> VAE Decode -> [AoRA Scene Lights] -> repaint (optional) -> upscali
 | `depth` | a depth map of that same image (DepthAnything V2, resolution 1024 in the example) | yes |
 | `normal` | a normal map of that same image (DSINE preprocessor) | no (recommended) |
 | `exclude_mask` | a mask of the person (for example Ultralytics detector provider -> SegmDetectorCombined_v2 with a `person` segmentation model) | no |
-| `light_mask` | the MASK output of a `SAM3Segment` node prompted with e.g. `street lamp, neon sign, window, stage spotlight, neon light, lantern` | no |
+| `light_mask` | the MASK output of a `SAM3Segment` node prompted with a short prompt such as `neon sign` (see "Detection notes") | no |
 
 Only a batch of one image is supported: a larger batch stops with an explicit error.
 
@@ -141,3 +141,9 @@ The minimal wiring is `image` + `depth` for Scene Lights and `image` + `referenc
 The simple example in `workflows/` covers steps 1, 2 and 6 only (no repaint, so no Light Restore).
 
 Limits: a person mask that overflows onto the background gives wrong results; details can change during repaint and upscaling; tests are few (one image and one seed per scene).
+
+## 4. Detection notes (observed on one test image, not a general result)
+- **Without masks**, sources are picked by local contrast and a percentile threshold. On the test image, two large neon signs (7.8 % and 2.8 % of the pixels) had almost no pixel above the threshold (2 of 3530 and 0 of 1343, at the reduced analysis size) and were not detected. Floor reflections and a face highlight were detected instead. The depth filter was not the cause: disabling it changed nothing. Enlarging the local-contrast window alone did not fix it either.
+- **With `light_mask`**, the same signs were detected as soon as the mask covered them (a manual mask, or SAM3 with the prompt `neon sign`, which covered about 64 % and 82 % of the two signs). Floor reflections were still taken for lamps.
+- **A long SAM3 prompt** (`street lamp, neon sign, window, stage spotlight, neon light, lantern`) returned an empty mask on that image, so the node silently fell back to contrast-based detection. Prefer one short concept per SAM3 node, and check the mask.
+- Hypotheses not yet tested: the effect of the person mask on large signs near the character, and other scenes.
