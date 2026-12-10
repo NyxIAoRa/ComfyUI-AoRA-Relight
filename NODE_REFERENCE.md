@@ -1,0 +1,141 @@
+# AoRA nodes: what everything does and where to connect it
+
+Everything below describes the code in `custom_nodes/ComfyUI-AoRA-Relight/__init__.py` (test version, 2026-12-10).
+
+Like KSampler / KSamplerAdvanced in ComfyUI, there is a **simple** and an **advanced** version of each node. They do the same thing; the simple one shows only the settings most people need and keeps everything else at its default.
+
+| Node (display name) | Class name | Settings shown |
+|---|---|---|
+| **AoRA Scene Lights** (start here) | `AoRASceneLightsSimple` | 4 sliders |
+| AoRA Scene Lights Advanced | `AoRASceneLights` | all (about 37) |
+| **AoRA Light Restore (final step)** (start here) | `AoRALightRestoreSimple` | 2 sliders |
+| AoRA Light Restore Advanced (final step) | `AoRALightRestore` | 4 sliders |
+
+The two workflows in `examples/advanced/` (`Anima_Perso_v17_V1*.json`) use the **Advanced** nodes with the tested settings. The example `workflows/AoRA_exemple_txt2img_simple.json` uses the **simple** ones. With the same four values, the simple and advanced Scene Lights nodes give the same image (checked in this version).
+
+---
+
+## 0. Where to connect each element
+
+### Position in the chain
+```
+generation -> VAE Decode -> [AoRA Scene Lights] -> repaint (optional) -> upscaling / details (optional) -> [AoRA Light Restore] -> Save Image
+```
+- **AoRA Scene Lights goes right after the image is generated**, before any repaint, upscaling or detailer.
+- **AoRA Light Restore is the final step**: put it after the repaint, the upscaling and the detailers, just before saving. Placed earlier, the later steps would erase again the light it restored.
+
+### AoRA Scene Lights (simple or advanced)
+| Input | Connect to | Required |
+|---|---|---|
+| `image` | the generated image (VAE Decode output) |
+| `depth` | a depth map of that same image (DepthAnything V2, resolution 1024 in the workflows) |
+| `normal` | a normal map of that same image (DSINE preprocessor) |
+| `exclude_mask` | a mask of the person (Ultralytics detector provider -> SegmDetectorCombined_v2 with a `person` segmentation model) |
+| `light_mask` | the MASK output of a `SAM3Segment` node prompted with e.g. `street lamp, neon sign, window, stage spotlight, neon light, lantern` |
+
+Outputs: `lit_image` (the lit image: send it to the repaint, or to the next step) and `detected_sources` (debug image showing the detected sources; connect it to a Preview Image to check what was found, or leave it unconnected).
+
+### AoRA Light Restore (simple or advanced)
+| Input | Connect to | Required |
+|---|---|---|
+| `image` | the image coming out of the last processing step (after repaint, upscaling and details) |
+| `reference` | the **`lit_image` output of AoRA Scene Lights** (the lit image from before the repaint) |
+| `mask` | the same person mask as `exclude_mask` |
+
+The reference can be smaller or larger than `image` (for example after an upscale), but it must have the same aspect ratio, otherwise the node stops with an error.
+
+### Which helper nodes feed which input (as in the workflows)
+| Helper node | Feeds |
+|---|---|
+| DepthAnything V2 preprocessor | Scene Lights `depth` |
+| DSINE normal map preprocessor | Scene Lights `normal` |
+| Ultralytics detector provider (`segm/person_yolov8m-seg.pt`) -> SegmDetectorCombined_v2 | Scene Lights `exclude_mask` and Light Restore `mask` |
+| SAM3Segment (lamps / neon signs) | Scene Lights `light_mask` |
+| SAM3Segment (`person`), only in the "repeinte_SAM3" copy | the GrowMask that defines the repaint zone |
+
+The minimal wiring is `image` + `depth` for Scene Lights and `image` + `reference` for Light Restore; it was run in the example workflow, but without masks the detection is by contrast only and is less reliable.
+
+---
+
+## 1. AoRA Scene Lights: relights an image with its own light sources
+
+**Idea.** A generated night scene often has neon signs or lamps in the background, but the character is not lit by them. The node finds those sources, computes the light they would cast on the character (position, distance, direction, colour, shadows) and multiplies the image by the result.
+
+**What it does, step by step**
+1. **Working size.** The image is scaled so that its long side is `max_side`; the result is scaled back at the end.
+2. **Geometry.** The depth map gives the relief. If a normal map is connected (`normal`, DSINE), the shading uses the real surface orientation; otherwise it uses normals derived from the depth.
+3. **Light detection.** With `light_mask` connected (SAM3 selecting lamps / neon signs / windows), only the lit parts of those regions count. Without it, bright and saturated areas are picked by contrast (`detect_percentile`). Pixels inside `exclude_mask` (the person) are never treated as sources. Close fragments are grouped into sources; at most `max_lights` are kept.
+4. **Colour and power.** Each source's colour is measured on its coloured halo, not on its white core, then softened by `lamp_saturation`. Power depends on the size of the source and is multiplied by `light_strength`.
+5. **Extra lights (optional).** `offscreen_1..3` and `manual_lights` add lights you place yourself. Automatic detection never adds these.
+6. **Rendering (native).** Each lamp is an area light in front of the image (or at its own depth if `lamp_depth` > 0). The light on a pixel depends on distance (1/d²) and on the angle between the surface and the lamp. Contact shadows, ambient occlusion, bounce light and a specular highlight are added.
+7. **Composition.** The render is applied as a ratio (lit / original), limited by `shadow_floor`, and mostly kept on the character (`background_influence`). `match_exposure` then brings the mean brightness back to the original, compressing bright values without shifting hue. Light sources themselves are not modified.
+
+**Outputs**
+- `lit_image`: the lit image.
+- `detected_sources`: a debug image showing the detected sources (circles on the image).
+
+**Limits to know.** The light sources are detected from the 2D image: a neon sign can be missed or a bright reflection can be taken for a lamp. A lamp that is truly behind the character lights no surface that faces away from it (tested), but the original image's own lighting is kept, so the face can still look bright. Red-left / blue-right separation on a face stays weak. DSINE normals can be wrong on faces.
+
+### Inputs of the advanced node (the simple node has `light_strength`, `color_intensity` = `lamp_saturation`, `background_influence` and `shadow_floor`, plus the three optional links)
+| Input | Default | What it does |
+|---|---|---|
+| `image` | | Image to light. |
+| `depth` | | Depth map (near = bright), e.g. DepthAnything V2. |
+| `light_strength` | 2.5 | Global multiplier of the power of the detected lights. |
+| `ambient` | 0 | Ambient light level. 0 = automatic from the brightness of the background. |
+| `max_lights` | 6 | Maximum number of sources kept. 0 = no automatic detection. |
+| `detect_percentile` | 98.5 | Brightness percentile for contrast-based detection. Higher = only the brightest areas. |
+| `max_side` | 1536 | Working resolution (long side). |
+| `depth_scale` | 0.9 | Depth of the scene relative to its width: more volume and longer shadows when larger. |
+| `lamp_size` | 0.5 | Size of the lamps. Smaller = harder shadows. |
+| `exclude_mask` | | Person mask: never a light source. |
+| `normal` | | DSINE normal map (optional but used by the workflows). |
+| `normal_strength` | 0.8 | How much the normal map tilts the surfaces. Only with `normal`. |
+| `offscreen_1..3` / `_color` / `_power` | off / colours / 10 | Up to 3 manual extra lights outside the frame (`above`, `left`, `right`, `behind`, `front`), with a hex colour and a power. Off by default. |
+| `match_exposure` | on | Matches the mean brightness of the result to the original image. |
+| `manual_lights` | empty | Optional JSON list of extra lights, e.g. `[{"x":0.7,"y":-0.05,"color":"#ffc070","power":14,"w":0.5,"h":0.5}]` (x and y from 0 to 1, y from the top, outside the frame allowed). |
+| `contact_shadows` | 0.7 | Contact shadows traced through the depth map (chin, arms, legs). 0 = off. |
+| `shadow_relief` | 2.5 | Relief exaggeration used for shadows and occlusion (depth maps are very flat). |
+| `ambient_occlusion` | 0.5 | Darkens folds and contact areas. 0 = off. |
+| `light_mask` | | Light sources selected by text with SAM3 (optional but used by the workflows). |
+| `bounce` | 0.3 | Approximate indirect bounce: the ambient light takes the blurred average colour of the scene. |
+| `specular` | 0.15 | Glossy highlight of the lamps. |
+| `roughness` | 0.5 | Highlight roughness: low = small, sharp highlight. |
+| `delight` | 0 | Removes part of the lighting already in the image before applying the new one. |
+| `lamp_depth` | 0 | 0 = all lamps in front of the image plane; 1 = lamps at their own depth in the depth map. |
+| `lamp_saturation` | 0.5 | Colour saturation of detected lamps (1 = colour of the source, 0 = white). |
+| `shadow_floor` | 0.5 | Maximum darkening of a pixel (0.5 = at most 2x darker). Keeps the model's own shadows. |
+| `background_influence` | 0.4 | Share of the lighting applied to the background (1 = everywhere, 0 = character only). |
+| `merge_fragments` | 0 | **Experimental.** Merges neighbouring fragments of the same hue. 0 = off. No net benefit shown in the tests. |
+| `sam_over_person` | off | **Experimental.** Keeps SAM3-selected sources even when the person mask covers them. Recovers hidden neon signs but can add false sources. |
+| `flip_normal_x` | off | Flips the horizontal axis of the normals. Does not fix every scene; leave off. |
+
+---
+
+## 2. AoRA Light Restore (final step): puts the lighting back after repainting and upscaling
+
+**Why.** Repainting, upscaling and detailing redraw the image and partly erase the coloured lighting added by `AoRASceneLights`. This node compares the repainted image with the lit image from before the repaint (`reference`) and gives back the missing **low-frequency light**: its brightness and its colour. It does not rebuild lost detail.
+
+**How.** It uses the ratio reference / repainted, so only what is missing is restored (a second application changes almost nothing). The smoothing follows edges, and an optional person mask keeps the light of the character and of the background from bleeding into each other. In the tests, neon signs that the upscaling had softened got back their contrast and glow.
+
+| Input | Default | What it does |
+|---|---|---|
+| `image` | | The repainted / upscaled image. |
+| `reference` | | The lit image before the repaint (the `lit_image` output). Must have the same aspect ratio as `image` (it can be at another scale). |
+| `strength` | 1.0 | Brightness restoration. |
+| `color_strength` | 0.5 | Restoration of the light colour, independent of brightness. |
+| `radius` | 0.025 | Scale of the restored light, as a fraction of the long side. |
+| `mask` | | Person mask. |
+
+---
+
+## 3. How the main workflow uses the nodes (Anima_Perso_v17_V1_repeinte_SAM3.json)
+1. **Generation** of the character and the scene (main model, LoRA stack with Kahøra, prompts).
+2. **Scene stage** (sub-graph): the background is generated and composed.
+3. **AoRASceneLights**: inputs are the image, a DepthAnything V2 depth map, DSINE normals, the YOLO person mask (`exclude_mask`) and a SAM3 mask of lamps / neon signs (`light_mask`).
+4. **Repaint**: the lit image is encoded and repainted by a KSampler (denoise 0.3, fixed seed 777) only inside a noise mask. In this copy the mask comes from a SAM3 "person" detection, grown by 30 pixels; in the original V1 it comes from the YOLO person mask.
+5. **Upscaling** (SeedVR2) and **details** (detailers for face, hands, feet and eyes), then a post stage.
+6. **AoRALightRestore**: compares the final image with the output of step 3 and gives back the lighting. The YOLO person mask is still used here.
+7. **Save**.
+
+What is still imperfect: the YOLO person mask can overflow onto the background (up to 86 % of the frame in one test) and is still used by steps 3 and 6; details can change during repaint and upscaling; tests are few (one image and one seed per scene); fine likeness of Kahøra is not validated.
