@@ -11,7 +11,7 @@ Like KSampler / KSamplerAdvanced in ComfyUI, there is a **simple** and an **adva
 | **AoRA Light Restore (final step)** (start here) | `AoRALightRestoreSimple` | 2 sliders |
 | AoRA Light Restore Advanced (final step) | `AoRALightRestore` | 4 sliders |
 
-The two workflows in `examples/advanced/` (`Anima_Perso_v17_V1*.json`) use the **Advanced** nodes with the tested settings. The example `workflows/AoRA_exemple_txt2img_simple.json` uses the **simple** ones. With the same four values, the simple and advanced Scene Lights nodes give the same image (checked in this version).
+The example `workflows/AoRA_exemple_txt2img_simple.json` uses the **simple** ones. With the same four values, the simple and advanced Scene Lights nodes give the same image (checked in this version).
 
 ---
 
@@ -44,14 +44,13 @@ Outputs: `lit_image` (the lit image: send it to the repaint, or to the next step
 
 The reference can be smaller or larger than `image` (for example after an upscale), but it must have the same aspect ratio, otherwise the node stops with an error.
 
-### Which helper nodes feed which input (as in the workflows)
+### Which helper nodes feed which input (for a full pipeline)
 | Helper node | Feeds |
 |---|---|
 | DepthAnything V2 preprocessor | Scene Lights `depth` |
 | DSINE normal map preprocessor | Scene Lights `normal` |
 | Ultralytics detector provider (`segm/person_yolov8m-seg.pt`) -> SegmDetectorCombined_v2 | Scene Lights `exclude_mask` and Light Restore `mask` |
 | SAM3Segment (lamps / neon signs) | Scene Lights `light_mask` |
-| SAM3Segment (`person`), only in the "repeinte_SAM3" copy | the GrowMask that defines the repaint zone |
 
 The minimal wiring is `image` + `depth` for Scene Lights and `image` + `reference` for Light Restore; it was run in the example workflow, but without masks the detection is by contrast only and is less reliable.
 
@@ -129,13 +128,14 @@ The minimal wiring is `image` + `depth` for Scene Lights and `image` + `referenc
 
 ---
 
-## 3. How the main workflow uses the nodes (Anima_Perso_v17_V1_repeinte_SAM3.json)
-1. **Generation** of the character and the scene (main model, LoRA stack with Kahøra, prompts).
-2. **Scene stage** (sub-graph): the background is generated and composed.
-3. **AoRASceneLights**: inputs are the image, a DepthAnything V2 depth map, DSINE normals, the YOLO person mask (`exclude_mask`) and a SAM3 mask of lamps / neon signs (`light_mask`).
-4. **Repaint**: the lit image is encoded and repainted by a KSampler (denoise 0.3, fixed seed 777) only inside a noise mask. In this copy the mask comes from a SAM3 "person" detection, grown by 30 pixels; in the original V1 it comes from the YOLO person mask.
-5. **Upscaling** (SeedVR2) and **details** (detailers for face, hands, feet and eyes), then a post stage.
-6. **AoRALightRestore**: compares the final image with the output of step 3 and gives back the lighting. The YOLO person mask is still used here.
-7. **Save**.
+## 3. Typical full pipeline
+1. **Generation** of the image (and any background composition).
+2. **AoRA Scene Lights**: image, DepthAnything V2 depth, DSINE normals, optionally a person mask (`exclude_mask`) and a SAM3 mask of lamps / neon signs (`light_mask`).
+3. **Repaint** (optional): the lit image is re-encoded and repainted by a KSampler at low denoise (about 0.3), ideally only inside a mask around the person.
+4. **Upscaling and details** (optional).
+5. **AoRA Light Restore** (final step): compares the final image with the output of step 2 (`reference`) and gives back the lighting.
+6. **Save**.
 
-What is still imperfect: the YOLO person mask can overflow onto the background (up to 86 % of the frame in one test) and is still used by steps 3 and 6; details can change during repaint and upscaling; tests are few (one image and one seed per scene); fine likeness of Kahøra is not validated.
+The simple example in `workflows/` covers steps 1, 2, 5 and 6 only.
+
+Limits: a person mask that overflows onto the background gives wrong results; details can change during repaint and upscaling; tests are few (one image and one seed per scene).
