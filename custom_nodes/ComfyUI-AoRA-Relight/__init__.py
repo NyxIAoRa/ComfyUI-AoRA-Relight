@@ -290,6 +290,15 @@ OFFSCREEN = {
 }
 
 
+def _fit_mask(m, h, w, name):
+    """Resize a mask to the image size after checking that the aspect ratio matches (2 % tolerance)."""
+    if m.shape == (h, w):
+        return m
+    if abs(m.shape[1] / m.shape[0] - w / h) > 0.02 * (w / h):
+        raise ValueError(f"AoRASceneLights: {name} ({m.shape[1]}x{m.shape[0]}) does not have the same aspect ratio as the image ({w}x{h}).")
+    return F.interpolate(torch.from_numpy(m)[None, None].float(), size=(h, w), mode="bilinear", align_corners=False)[0, 0].numpy()
+
+
 class AoRASceneLights:
     @classmethod
     def INPUT_TYPES(cls):
@@ -352,11 +361,14 @@ class AoRASceneLights:
         h, w = image.shape[1], image.shape[2]
         k = max_side / max(h, w)
         rw, rh = max(64, int(round(w * k / 4)) * 4), max(64, int(round(h * k / 4)) * 4)
+        if image.shape[0] != 1:
+            raise ValueError(f"AoRASceneLights processes one image at a time (batch size 1), got a batch of {image.shape[0]}. Process each image separately.")
         d1 = depth[0][..., 0].cpu().numpy()
         ex = None
         if exclude_mask is not None:
             m = exclude_mask if exclude_mask.dim() == 3 else exclude_mask[None]
             ex = m[0].detach().cpu().numpy().astype(np.float32)
+            ex = _fit_mask(ex, h, w, "exclude_mask")
         if ex is None or float(ex.sum()) == 0.0:
             ex = (d1 >= np.percentile(d1, 75)).astype(np.float32)  # repli : zone la plus proche de la camera
             if ex.shape != (h, w):  # the depth map may have another size than the image (e.g. DepthAnything resolution setting)
@@ -371,6 +383,7 @@ class AoRASceneLights:
         if light_mask is not None:
             lm = light_mask if light_mask.dim() == 3 else light_mask[None]
             al_np = lm[0].detach().cpu().numpy().astype(np.float32)
+            al_np = _fit_mask(al_np, h, w, "light_mask")
             if al_np.max() <= 0:
                 al_np = None  # SAM3 n'a rien trouve : on retombe sur la detection par contraste
         lamps = detect_lights(image[0].cpu(), d1, max_lights, detect_percentile, light_strength, depth_scale, w / h, exclude=ex, lamp_size=lamp_size, allow=al_np, lamp_saturation=lamp_saturation, merge_gap=merge_fragments, sam_over_person=sam_over_person) if max_lights > 0 else []

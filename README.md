@@ -13,7 +13,7 @@ Automatic coloured lighting for a generated image. `AoRASceneLights` detects lig
 - `workflows/AoRA_exemple_txt2img_simple.json` and `AoRA_exemple_txt2img_simple.png`: minimal example using the **simple** nodes (text to image, KSampler, depth, normals, AoRA Scene Lights, AoRA Light Restore, save).
 
 ## Installation
-1. Copy the `ComfyUI-AoRA-Relight` folder into `ComfyUI/custom_nodes/`.
+1. Copy the folder `custom_nodes/ComfyUI-AoRA-Relight` of this repository into `ComfyUI/custom_nodes/` (so that its `__init__.py` ends up at `ComfyUI/custom_nodes/ComfyUI-AoRA-Relight/__init__.py`). Do not clone the whole repository into `custom_nodes`.
 2. For the example workflow: install the pack listed below.
 3. **Restart ComfyUI** (required after installing or updating the node), then reload the browser page.
 4. Open `workflows/AoRA_exemple_txt2img_simple.json` from the Workflows menu (or drag it into ComfyUI).
@@ -32,7 +32,7 @@ The nodes are meant to be dropped into **your own** workflow; the example is onl
 
 ## Wiring
 **See section 0 of `NODE_REFERENCE.md` for exactly where each input connects.** In short: AoRA Scene Lights goes right after the image is generated; AoRA Light Restore is the **final step**, after repaint, upscaling and details, with `reference` = the `lit_image` output of Scene Lights. In the example workflow it is already wired:
-- `AoRASceneLights`: `image` and `depth` are required; `normal` (DSINE), `exclude_mask` (person mask) and `light_mask` (SAM3 light sources) are optional (not used in the simple example; they make detection more reliable).
+- `AoRASceneLights`: `image` and `depth` are required; `normal` (DSINE), `exclude_mask` (person mask) and `light_mask` (SAM3 light sources) are optional (`normal` is used in the simple example; the two masks are not, but they make detection more reliable).
 - `AoRALightRestore`: `image` and `reference` are required (reference = output of `AoRASceneLights`); `mask` (person mask) is optional.
 - Optional helper nodes for better results: an Ultralytics person segmentation (`exclude_mask` and restore `mask`) and a SAM3 segmentation of lamps / neon signs (`light_mask`).
 - The example uses the minimal wiring (image, depth, normals): without masks, detection is by contrast only and is less reliable.
