@@ -50,6 +50,7 @@ Advanced node: `merge_fragments` (0 = off): no net benefit shown. `sam_over_pers
 ## Known limits
 - Test version: few tests (one image and one seed per scene).
 - Detection is not reliable yet: some visible light sources can be missed, and reflections (for example on the floor) can be taken for lamps. On one test image, the two large neon signs were not detected without masks, while floor reflections were. See "Detection notes" in [NODE_REFERENCE.md](NODE_REFERENCE.md).
+- Connect a normal map (DSINE): without it, the shading uses normals derived from the depth map, which can add fine stripes in dark areas.
 - The effect can be subtle: on that same image the character got about 10 to 20 % brighter, mostly in blue, and the walls and floor did not change.
 - Without person and light masks, detection is by contrast only and is less reliable.
 - A person mask that overflows onto the background gives wrong results; use a tight mask.

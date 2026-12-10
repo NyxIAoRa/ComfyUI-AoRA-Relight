@@ -159,9 +159,10 @@ from scipy import ndimage as _ndi
 
 
 
-def detect_lights(img, depth, max_lamps, percentile, power_scale, zscale, aspect, energy_cap=26.0, exclude=None, lamp_size=0.5, allow=None, lamp_saturation=1.0, merge_gap=0.0, sam_over_person=False):
-    """Detecte les sources de lumiere visibles. Score d'emission = luminance x (1 + 1.8 x saturation) :
-    les neons satures (rose, rouge) remontent, le tissu blanc (sat ~ 0) non. Fusion des morceaux d'une meme source,
+def detect_lights(img, depth, max_lamps, percentile, power_scale, zscale, aspect, energy_cap=26.0, exclude=None, lamp_size=0.5, allow=None, lamp_saturation=1.0, merge_gap=0.0, sam_over_person=False, mask_mode="assisted", large_zones=False):
+    """Detect visible light sources. Without a light mask: score = intensity x positive local contrast, thresholded at a percentile
+    (small bright islands win, large uniformly bright areas can be missed). With a light mask: the lit pixels it selects, plus (mode "assisted")
+    any bright saturated pixel of the image, outside the person mask; the near-camera rejection is then disabled. Fusion des morceaux d'une meme source,
     rejet des taches peu saturees proches de la camera, plafond d'energie totale.
     img : (H,W,3) float 0..1 sRGB ; depth : (H,W) 0..1 (proche = 1)."""
     h, w = img.shape[:2]
@@ -181,9 +182,13 @@ def detect_lights(img, depth, max_lamps, percentile, power_scale, zscale, aspect
         ex = _ndi.binary_dilation(ex, iterations=3)
         score = np.where(ex, 0.0, score)
     sam_keep = None
+    confirmed = None
     if allow is not None:  # sources designees par le texte (SAM3) ET reellement allumees
         al = F.interpolate(torch.from_numpy(allow)[None, None].float(), size=lum.shape, mode="area")[0, 0].numpy() > 0.2
-        mask = (_ndi.binary_dilation(al, iterations=1) & (intensity >= 0.2)) | ((intensity >= 0.5) & (sat >= 0.3))  # + neons vifs que SAM3 a rates
+        confirmed = _ndi.binary_dilation(al, iterations=1)
+        mask = confirmed & (intensity >= 0.2)
+        if mask_mode != "strict":  # assisted: also any bright saturated pixel of the image (neons SAM3 missed), anywhere
+            mask = mask | ((intensity >= 0.5) & (sat >= 0.3))
         if exclude is not None:
             sam_keep = _ndi.binary_dilation(al, iterations=1) if sam_over_person else None
             mask &= ~(ex & ~sam_keep) if sam_over_person else ~ex
@@ -192,6 +197,16 @@ def detect_lights(img, depth, max_lamps, percentile, power_scale, zscale, aspect
     else:
         thr = max(float(np.percentile(score, percentile)), 0.02)
         mask = score >= thr
+        if large_zones:  # experimental: large bright saturated areas (neon signs) have little local contrast and would be missed above
+            big = (intensity >= 0.6) & (sat >= 0.4)
+            if exclude is not None:
+                big &= ~ex
+            lab_big, n_big = _ndi.label(big)
+            for ib in range(1, n_big + 1):
+                comp = lab_big == ib
+                if comp.sum() >= 0.004 * comp.size:  # at least 0.4 % of the analysis image
+                    mask = mask | comp
+                    score = np.where(comp & (score < thr), np.maximum(score, 0.3), score)
     merged = _ndi.binary_closing(mask, structure=np.ones((3, 3) if allow is not None else (15, 7), dtype=bool))
     lab, n = _ndi.label(merged)
     sh, sw = lum.shape
@@ -214,7 +229,7 @@ def detect_lights(img, depth, max_lamps, percentile, power_scale, zscale, aspect
             cy, cx = int(ys.mean()), int(xs.mean())
             dval = float(d_small[min(sh - 1, cy), min(sw - 1, cx)])
             if dval >= p80 and allow is None:
-                continue
+                continue  # near-camera rejection: only in contrast mode (never applied when a light mask is connected)
             # le coeur d'une lampe est sature en blanc : la couleur se lit a sa limite avec le decor (halo, tube de neon)
             # seuls comptent les pixels colores (sat >= 0.25) du tube/halo, jamais le coeur ecrete ; la couleur ne sert pas a la puissance
             near = _ndi.binary_dilation(gp, iterations=4) & (sat >= 0.25) & (intensity >= 0.08)
@@ -263,7 +278,7 @@ def detect_lights(img, depth, max_lamps, percentile, power_scale, zscale, aspect
                               col=sum(p_["col"] * p_["sc"] for p_ in part) / tot, sc=tot, box=box, pw=sum(p_["pw"] for p_ in part)))
         print("[AoRA Scene Lights] fragment merging: %d zones -> %d sources" % (sum(len(v) for v in merged_blobs.values()), len(blobs)))
     if allow is not None:
-        print("[AoRA Scene Lights] SAM3: %d zones, %d kept after depth rejection" % (n, len(blobs)))
+        print("[AoRA Scene Lights] SAM3 (%s): %d zones, %d sources" % (mask_mode, n, len(blobs)))
     blobs.sort(key=lambda b: b["sc"], reverse=True)
     lamps = []
     for b in blobs[:max_lamps]:
@@ -344,6 +359,8 @@ class AoRASceneLights:
                 "background_influence": ("FLOAT", {"default": 0.4, "min": 0.0, "max": 1.0, "step": 0.05, "tooltip": "Share of the lighting applied to the background (1 = everywhere, 0 = character only). The light sources are mostly protected (depends on the highlights and on the person mask), not guaranteed untouched."}),
                 "merge_fragments": ("FLOAT", {"default": 0.0, "min": 0.0, "max": 0.2, "step": 0.005, "tooltip": "Experimental. Merges neighbouring fragments of the same hue that belong to one source (maximum gap as a fraction of the image). 0 = off. The energy of the fragments is kept."}),
                 "sam_over_person": ("BOOLEAN", {"default": False, "tooltip": "Experimental. Sources selected by SAM3 stay detected even when the person mask covers them (neon signs mistaken for part of the person)."}),
+                "light_mask_mode": (["assisted", "strict"], {"default": "assisted", "tooltip": "How light_mask is used. assisted (default): the mask plus any bright saturated pixel of the image. strict: only the lit pixels selected by the mask (fewer false sources, but lamps the mask misses are lost). Ignored without a light_mask."}),
+                "large_zones": ("BOOLEAN", {"default": False, "tooltip": "Experimental. Also looks for large bright saturated areas (big neon signs), which contrast-based detection can miss. Only used without a light_mask. May still pick coloured, brightly lit surfaces."}),
                 "flip_normal_x": ("BOOLEAN", {"default": False, "tooltip": "Flips the horizontal axis of the normals. Off by default; it does not fix every scene."}),
             },
         }
@@ -357,7 +374,7 @@ class AoRASceneLights:
             manual_lights="", exclude_mask=None, match_exposure=True, lamp_size=0.5, normal=None, normal_strength=0.8, background_influence=0.4, contact_shadows=0.7, ambient_occlusion=0.5, shadow_relief=2.5, light_mask=None, bounce=0.3, specular=0.15, roughness=0.5, delight=0.0, lamp_depth=0.0, lamp_saturation=0.5, shadow_floor=0.5,
             offscreen_1="off", offscreen_1_color="#ffd08a", offscreen_1_power=10.0,
             offscreen_2="off", offscreen_2_color="#ff3a8a", offscreen_2_power=10.0,
-            offscreen_3="off", offscreen_3_color="#20e8d0", offscreen_3_power=10.0, flip_normal_x=False, merge_fragments=0.0, sam_over_person=False):
+            offscreen_3="off", offscreen_3_color="#20e8d0", offscreen_3_power=10.0, flip_normal_x=False, merge_fragments=0.0, sam_over_person=False, light_mask_mode="assisted", large_zones=False):
         h, w = image.shape[1], image.shape[2]
         k = max_side / max(h, w)
         rw, rh = max(64, int(round(w * k / 4)) * 4), max(64, int(round(h * k / 4)) * 4)
@@ -387,7 +404,7 @@ class AoRASceneLights:
             if al_np.max() <= 0:
                 print("[AoRA Scene Lights] WARNING: Light mask is empty. Falling back to contrast-based detection. Check the segmentation prompt and mask.")
                 al_np = None  # SAM3 n'a rien trouve : on retombe sur la detection par contraste
-        lamps = detect_lights(image[0].cpu(), d1, max_lights, detect_percentile, light_strength, depth_scale, w / h, exclude=ex, lamp_size=lamp_size, allow=al_np, lamp_saturation=lamp_saturation, merge_gap=merge_fragments, sam_over_person=sam_over_person) if max_lights > 0 else []
+        lamps = detect_lights(image[0].cpu(), d1, max_lights, detect_percentile, light_strength, depth_scale, w / h, exclude=ex, lamp_size=lamp_size, allow=al_np, lamp_saturation=lamp_saturation, merge_gap=merge_fragments, sam_over_person=sam_over_person, mask_mode=light_mask_mode, large_zones=large_zones) if max_lights > 0 else []
         for kind, col, pw in ((offscreen_1, offscreen_1_color, offscreen_1_power), (offscreen_2, offscreen_2_color, offscreen_2_power),
                               (offscreen_3, offscreen_3_color, offscreen_3_power)):
             if kind != "off" and pw > 0:
