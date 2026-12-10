@@ -10,18 +10,17 @@ Automatic coloured lighting for a generated image. `AoRASceneLights` detects lig
   - Advanced nodes: `AoRA Scene Lights Advanced` and `AoRA Light Restore Advanced (final step)`.
   - Python dependencies are the ones ComfyUI already ships (torch, numpy, scipy).
 - `NODE_REFERENCE.md`: what each node and each input does, and how to wire them.
-- `workflows/AoRA_exemple_txt2img_simple.json` and `AoRA_exemple_txt2img_simple.png`: minimal example using the **simple** nodes (text to image, KSampler, depth, normals, AoRA Scene Lights, AoRA Light Restore, save). It was run once in the test instance (768x1344, fixed seed 777). It does not load any character LoRA: the character is a generic cyberpunk girl with pink hair, described only by the prompt (the prompt and the negative prompt include clothing words to keep the result fully clothed).
+- `workflows/AoRA_exemple_txt2img_simple.json` and `AoRA_exemple_txt2img_simple.png`: minimal example using the **simple** nodes (text to image, KSampler, depth, normals, AoRA Scene Lights, AoRA Light Restore, save).
 
 ## Installation
 1. Copy the `ComfyUI-AoRA-Relight` folder into `ComfyUI/custom_nodes/`.
-2. For the example workflow: install the pack and models listed below.
+2. For the example workflow: install the pack listed below.
 3. **Restart ComfyUI** (required after installing or updating the node), then reload the browser page.
 4. Open `workflows/AoRA_exemple_txt2img_simple.json` from the Workflows menu (or drag it into ComfyUI).
 
 ## Requirements for the example workflow
 - A recent ComfyUI. The relighting nodes need no extra pack (torch, numpy and scipy ship with ComfyUI).
 - One node pack for the helper nodes: [comfyui_controlnet_aux](https://github.com/Fannovel16/comfyui_controlnet_aux) (DepthAnything V2 and DSINE normals). Install it with ComfyUI-Manager or `git clone` into `custom_nodes/`. Its models download on first run.
-- Generation models, as named in the example (replace them with your own if you prefer): `Anima/ComicBook_Anima_Reload.safetensors`, `qwen_3_06b_base.safetensors`, `qwen_image_vae.safetensors`. They are not included, and have their own terms of use.
 - No LoRA is used.
 
 ## Use it in your own workflow
