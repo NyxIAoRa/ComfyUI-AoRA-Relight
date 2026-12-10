@@ -8,6 +8,14 @@ It adjusts the lighting already present in the image. It does not rebuild the sc
 
 **This is a test version, not a final release.**
 
+## Before / after
+Same seed and prompt, with and without **AoRA Scene Lights** (animated, alternating every 1.4 s), and a split view (left: without, right: with).
+
+![Without / with AoRA Scene Lights (animated)](docs/comparison.gif)
+
+![Split view: without (left) and with AoRA Scene Lights (right)](docs/comparison_split.png)
+
+## Example workflow
 ![Example workflow](AoRA_exemple_txt2img_simple.png)
 
 ## Contents
