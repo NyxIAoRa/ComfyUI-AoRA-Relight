@@ -24,6 +24,13 @@ Automatic coloured lighting for a generated image. `AoRASceneLights` detects lig
 - Generation models, as named in the example (replace them with your own if you prefer): `Anima/ComicBook_Anima_Reload.safetensors`, `qwen_3_06b_base.safetensors`, `qwen_image_vae.safetensors`. They are not included, and have their own terms of use.
 - No LoRA is used.
 
+## Use it in your own workflow
+The nodes are meant to be dropped into **your own** workflow; the example is only a starting point.
+1. Add **AoRA Scene Lights** right after the image is generated (or composed), before any repaint. Connect `image`, a DepthAnything V2 `depth` map and, if you can, DSINE `normal`.
+2. Add **AoRA Light Restore (final step)** at the very end of your chain, just before saving. Connect your final image to `image` and the `lit_image` output of Scene Lights to `reference`.
+3. If you do not repaint or upscale, you do not need Light Restore: the `lit_image` output is already the lit result.
+4. Optional masks (person, lamps / neon signs) make detection more reliable. See section 0 of `NODE_REFERENCE.md` for every connection.
+
 ## Wiring
 **See section 0 of `NODE_REFERENCE.md` for exactly where each input connects.** In short: AoRA Scene Lights goes right after the image is generated; AoRA Light Restore is the **final step**, after repaint, upscaling and details, with `reference` = the `lit_image` output of Scene Lights. In the example workflow it is already wired:
 - `AoRASceneLights`: `image` and `depth` are required; `normal` (DSINE), `exclude_mask` (person mask) and `light_mask` (SAM3 light sources) are optional (not used in the simple example; they make detection more reliable).
