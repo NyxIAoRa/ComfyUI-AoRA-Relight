@@ -1,6 +1,6 @@
 # AoRA Relight (test version)
 
-**Version v0.1.0-alpha.1**
+**Version v0.1.0-alpha.2**
 
 Automatic coloured lighting for a generated image. `AoRASceneLights` detects light sources (neon signs, lamps), relights the character with a native torch renderer, and `AoRALightRestore` puts that lighting back after repainting and upscaling. **See [NODE_REFERENCE.md](NODE_REFERENCE.md) for a full explanation of every node and every setting.**
 
