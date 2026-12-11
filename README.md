@@ -54,7 +54,7 @@ Advanced node: `merge_fragments` (0 = off): no net benefit shown. `sam_over_pers
 - The effect can be subtle: on that same image the character got about 10 to 20 % brighter, mostly in blue, and the walls and floor did not change.
 - Without person and light masks, detection is by contrast only and is less reliable.
 - A person mask that overflows onto the background gives wrong results; use a tight mask.
-- Without `exclude_mask`, the closest quarter of the depth map is treated as the character, which can include a large object in the foreground. Connect a person mask when the scene has one.
+- Without `exclude_mask`, the closest quarter of the depth map is treated as the character, which can include a large object in the foreground (it is tinted blue in the `detected_sources` debug image). Connect a person mask when the scene has one.
 - Details can change during repaint and upscaling. The final restoration gives back the low-frequency light (brightness and colour), so neon signs regain contrast and glow; it does not reconstruct lost details.
 - Red-left / blue-right light separation stays weak on a face.
 - Path-traced rendering is not included.

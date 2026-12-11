@@ -1,6 +1,6 @@
 # AoRA nodes: what everything does and where to connect it
 
-Everything below describes the code in `custom_nodes/ComfyUI-AoRA-Relight/__init__.py` (test version, 2026-12-10).
+Everything below describes the code in `custom_nodes/ComfyUI-AoRA-Relight/__init__.py` (test version, 2026-12-11).
 
 Like KSampler / KSamplerAdvanced in ComfyUI, there is a **simple** and an **advanced** version of each node. They do the same thing; the simple one shows only the settings most people need and keeps everything else at its default.
 
@@ -33,7 +33,7 @@ generation -> VAE Decode -> [AoRA Scene Lights] -> repaint (optional) -> upscali
 | `exclude_mask` | a mask of the person (for example Ultralytics detector provider -> SegmDetectorCombined_v2 with a `person` segmentation model) | no |
 | `light_mask` | the MASK output of a `SAM3Segment` node prompted with a short prompt such as `neon sign` (see "Detection notes") | no |
 
-Only a batch of one image is supported: a larger batch stops with an explicit error.
+Only a batch of one image is supported: a larger batch stops with an explicit error. `depth` and `normal` can be at another scale than `image` but must have the same aspect ratio (2 % tolerance), otherwise the node stops with an error instead of stretching them. An alpha channel on `image` is ignored.
 
 Outputs: `lit_image` (the lit image: send it to the repaint, or to the next step) and `detected_sources` (debug image showing the detected sources; connect it to a Preview Image to check what was found, or leave it unconnected).
 
@@ -73,7 +73,7 @@ The minimal wiring is `image` + `depth` for Scene Lights and `image` + `referenc
 
 **Outputs**
 - `lit_image`: the lit image.
-- `detected_sources`: a debug image showing the detected sources (circles on the image).
+- `detected_sources`: a debug image showing the detected sources (circles on the image). The area treated as the character is tinted blue: the `exclude_mask` if connected, otherwise the nearest 25 % of the depth map. If a lamp appears blue, it is inside that area (see the last detection note). The console also says which of the two was used.
 
 **Limits to know.** The light sources are detected from the 2D image: a neon sign can be missed or a bright reflection can be taken for a lamp. A lamp that is truly behind the character lights no surface that faces away from it (tested), but the original image's own lighting is kept, so the face can still look bright. Red-left / blue-right separation on a face stays weak. DSINE normals can be wrong on faces.
 
@@ -94,7 +94,7 @@ The minimal wiring is `image` + `depth` for Scene Lights and `image` + `referenc
 | `normal_strength` | 0.8 | How much the normal map tilts the surfaces. Only with `normal`. |
 | `offscreen_1..3` / `_color` / `_power` | off / colours / 10 | Up to 3 manual extra lights outside the frame (`above`, `left`, `right`, `behind`, `front`), with a hex colour and a power. Off by default. |
 | `match_exposure` | on | Matches the mean brightness of the result to the original image. |
-| `manual_lights` | empty | Optional JSON list of extra lights, e.g. `[{"x":0.7,"y":-0.05,"color":"#ffc070","power":14,"w":0.5,"h":0.5}]` (x and y from 0 to 1, y from the top, outside the frame allowed). |
+| `manual_lights` | empty | Optional JSON list of extra lights, e.g. `[{"x":0.7,"y":-0.05,"color":"#ffc070","power":14,"w":0.5,"h":0.5}]` (x and y from 0 to 1, y from the top, outside the frame allowed). Only `x` and `y` are required; defaults: `color` `#ffffff`, `power` 10, `w` and `h` 0.4, `depth` -0.35 (distance in front of the image plane: more negative = closer to the camera, positive = behind the scene). Colours can be `#rgb` or `#rrggbb`. A single light `{...}` is accepted. A malformed entry stops with a message that names the light and the field. Unlike `offscreen_*`, the power is not multiplied by `light_strength`. |
 | `contact_shadows` | 0.7 | Contact shadows traced through the depth map (chin, arms, legs). 0 = off. |
 | `shadow_relief` | 2.5 | Relief exaggeration used for shadows and occlusion (depth maps are very flat). |
 | `ambient_occlusion` | 0.5 | Darkens folds and contact areas. 0 = off. |
@@ -154,3 +154,5 @@ Limits: a person mask that overflows onto the background gives wrong results; de
 - **`large_zones`** (without masks, with a rough person exclusion): recovered the two large signs on the neon scene and the red and cyan signs on the red/blue scene, which contrast-only detection missed (it had picked the face, torso and floor reflections instead). On the other three scenes it only moved a source onto a large lit area. Without the saturation requirement it picked a torso highlight, so saturation stays required. The rendered image changed very little (mean difference 1 to 2 out of 255).
 - **Banding without normals (fixed in alpha.3):** the normals derived from the depth map were smoothed over only 5 px, so the steps of an 8-bit depth image showed up as contour-line stripes on skin, clothes and dark areas. The smoothing now scales with the image resolution and the stripes are gone in the same test. Connecting a `normal` map (DSINE) is still more precise. Checked on scenes saved as 8-bit depth images (high-frequency metric: mean absolute difference between the luminance and its 9 x 9 average, on pixels darker than 0.25 in the source image; 0.0221 against 0.0222 for the source on one scene, 0.0405 against 0.0390 on another where the old code was already close at 0.0408). With a floating-point depth map inside the workflow the result is the same as with the corrected 8-bit path. With a `normal` map connected the output is strictly identical before and after the change. Not checked: the old code on a floating-point depth map.
 - **A bright source in the foreground was dimmed (fixed in alpha.3):** without `exclude_mask`, the nearest 25 % of the depth map is treated as the character. A large lamp in the foreground fell inside that area, so it was lit at full weight, not protected as a highlight, and darkened by the exposure matching (on one scene its colour went from [204, 198, 166] to [156, 160, 153]). Pixels brighter than about 0.7 (largest colour channel) are now never darkened by the new lighting. They can still be brightened. On five other scenes this changes 4 to 12 % of the pixels, by 0.5 to 2 out of 255 on average. Connecting a real person mask is still the best way to avoid the nearest-25 % fallback.
+- **That protection is now limited when a person mask is connected (since 2026-12-11):** in alpha.3 it applied everywhere, so bright skin, blond hair and white or yellow clothes could no longer receive the new shadows. With an `exclude_mask` it now applies only outside the character; without one it still applies everywhere (the fallback area can contain a foreground lamp). On the 5 frozen scenes with a person mask, 4 to 7 % of the pixels change by more than 2 out of 255 (mean 0.8 to 1.2 over the whole image), inside the character and along its softened edge; on the two scenes checked in detail every changed pixel became darker. Without a mask, and on the lamp scene, the output is identical to alpha.3.
+- **Near-camera rejection kept:** candidates whose centre lies in the nearest 20 % of the depth are not taken as sources (contrast mode only). Disabling it when a person mask is connected was tested: on two of the 5 scenes it added sources at the very bottom of the frame, in the places where floor reflections are, so it was not changed. A real lamp very close to the camera can therefore be missed in contrast mode; a `light_mask` (SAM3) disables this rejection.

@@ -1,9 +1,12 @@
 # AoRA Relight - ComfyUI nodes for automatic coloured lighting.
 # Licensed under the GNU General Public License v3.0 (see LICENSE at the root of the repository).
 
+import json as _json
+
 import numpy as np
 import torch
 import torch.nn.functional as F
+from scipy import ndimage as _ndi
 
 
 
@@ -20,12 +23,12 @@ def _lum(x):
     return 0.2126 * x[..., 0] + 0.7152 * x[..., 1] + 0.0722 * x[..., 2]
 
 
-LAMP_GAIN = 0.095  # calibre sur Cycles (lampe rectangulaire, 1 W ~ cette valeur en luminance lineaire)
+LAMP_GAIN = 0.095  # calibrated against Cycles (rectangular lamp: 1 W gives about this linear luminance)
 
 
 def _contact_shadow(Yh, S, unit_w, unit_h, jitter, steps=24):
-    """Ombre de contact : rayon de chaque pixel vers la lampe S (+ points jitter = penombre) a travers le champ de hauteur Yh (h,w).
-    Retourne la part de rayons bloques, 0..1."""
+    """Contact shadow: a ray from every pixel towards the lamp S (plus jitter points for the penumbra) through the height field Yh (h, w).
+    Returns the share of blocked rays, 0..1."""
     h, w = Yh.shape
     xs = ((torch.arange(w) + 0.5) / w - 0.5) * unit_w
     zs = (0.5 - (torch.arange(h) + 0.5) / h) * unit_h
@@ -48,7 +51,7 @@ def _contact_shadow(Yh, S, unit_w, unit_h, jitter, steps=24):
 
 
 def _ambient_occlusion(Yh, unit_h):
-    """Creux et zones de contact : pixel plus profond que son voisinage (aux grandes et petites echelles)."""
+    """Creases and contact areas: a pixel deeper than its neighbourhood (at large and small scales)."""
     h, w = Yh.shape
     occ = torch.zeros(h, w)
     for frac in (0.01, 0.03, 0.08):
@@ -69,7 +72,7 @@ def render_native(image, normal, depth, lamps, ambient, zscale, strength, size, 
     if bounce > 0:
         low = blur(alb, 12)
         tint = (low / _lum(low).clamp(min=1e-3)[..., None]).clamp(0.3, 3.0)
-    if delight > 0:  # retire l'eclairage deja present (basse frequence) avant d'appliquer le nouveau
+    if delight > 0:  # attenuates the lighting already present (low frequency) before applying the new one
         low = _lum(blur(alb, 24)[..., :3])
         alb = alb / (low / (low.mean() + 1e-6)).clamp(0.4, 2.5)[..., None] ** delight
     unit_h = 1.5
@@ -80,7 +83,7 @@ def render_native(image, normal, depth, lamps, ambient, zscale, strength, size, 
     if normal is not None:
         nm = F.interpolate(normal.permute(2, 0, 1)[None].float(), size=(rh, rw), mode="bilinear", align_corners=False)[0].permute(1, 2, 0) * 2 - 1
         nx, ny, nz = nm[..., 0] * (-strength if flip_x else strength), nm[..., 1] * strength, nm[..., 2].clamp(min=0.2)
-        N = torch.stack([nx, -nz, ny], dim=-1)  # tangent (x droite, y haut, z vers camera) -> monde (x, -y, z)
+        N = torch.stack([nx, -nz, ny], dim=-1)  # tangent space (x right, y up, z towards the camera) -> world (x, -y, z)
         Y = torch.zeros_like(X)
         if depth_mix > 0:
             dm = F.interpolate(torch.from_numpy(depth)[None, None].float(), size=(rh, rw), mode="area")
@@ -114,7 +117,7 @@ def render_native(image, normal, depth, lamps, ambient, zscale, strength, size, 
         occ_ao = F.interpolate(_ambient_occlusion(Yh, unit_h)[None, None], size=(rh, rw), mode="bilinear", align_corners=False)[0, 0]
     for L in lamps:
         ly = L.get("depth", -0.35)
-        if depth_mix > 0 and L.get("auto_depth"):  # lampe posee a sa profondeur dans la carte, un peu devant sa surface
+        if depth_mix > 0 and L.get("auto_depth"):  # lamp placed at its own depth in the map, slightly in front of its surface
             dl = float(dm[0, 0, min(rh - 1, max(0, int(L["y"] * rh))), min(rw - 1, max(0, int(L["x"] * rw)))])
             ly = (1 - depth_mix) * ly + depth_mix * ((1 - dl) * zscale - 0.15)
         loc = torch.tensor([(L["x"] - 0.5) * unit_w, ly, (0.5 - L["y"]) * unit_h])
@@ -147,33 +150,29 @@ def render_native(image, normal, depth, lamps, ambient, zscale, strength, size, 
             acc = acc * (1 - shadows * sh_m)
             sacc = sacc * (1 - shadows * sh_m)
         spec += sacc[..., None] / (n * n) * col * L["power"] * LAMP_GAIN
-        irr += acc[..., None] / (n * n) * col * L["power"] * LAMP_GAIN  # puissance fixe : independante de la taille de la lampe
+        irr += acc[..., None] / (n * n) * col * L["power"] * LAMP_GAIN  # fixed power: independent of the lamp size
     if ao > 0:
         irr = irr * (1 - 0.6 * ao * occ_ao[..., None])
         ambient = ambient * (1 - ao * occ_ao[..., None])
     if tint is not None:
         ambient = ambient * (1 - bounce + bounce * tint)
     lin = alb * (irr + ambient) + specular * spec.clamp(max=1.5)
-    lin = torch.where(lin > 0.7, 0.7 + 0.3 * torch.tanh((lin - 0.7) / 0.3), lin)  # evite de bruler les zones deja tres claires
+    lin = torch.where(lin > 0.7, 0.7 + 0.3 * torch.tanh((lin - 0.7) / 0.3), lin)  # soft roll-off so that already bright areas do not burn out
     return _to_srgb(lin)
-
-
-import json as _json
-from scipy import ndimage as _ndi
-
 
 
 def detect_lights(img, depth, max_lamps, percentile, power_scale, zscale, aspect, energy_cap=26.0, exclude=None, lamp_size=0.5, allow=None, lamp_saturation=1.0, merge_gap=0.0, sam_over_person=False, mask_mode="assisted", large_zones=False):
     """Detect visible light sources. Without a light mask: score = intensity x positive local contrast, thresholded at a percentile
-    (small bright islands win, large uniformly bright areas can be missed). With a light mask: the lit pixels it selects, plus (mode "assisted")
-    any bright saturated pixel of the image, outside the person mask; the near-camera rejection is then disabled. Fusion des morceaux d'une meme source,
-    rejet des taches peu saturees proches de la camera, plafond d'energie totale.
-    img : (H,W,3) float 0..1 sRGB ; depth : (H,W) 0..1 (proche = 1)."""
+    (small bright islands win, large uniformly bright areas can be missed); candidates whose centre is in the nearest 20 % of the depth
+    are rejected (they are usually floor reflections or highlights near the camera). With a light mask: the lit pixels it selects, plus
+    (mode "assisted") any bright saturated pixel of the image, outside the person mask; the near-camera rejection is then disabled.
+    Close fragments are grouped into sources (optionally merged by hue with merge_gap) and the total energy is capped.
+    img: (H, W, 3) float 0..1 sRGB; depth: (H, W) 0..1 (near = 1)."""
     h, w = img.shape[:2]
     k = 256.0 / max(h, w)
     small = F.interpolate(img.permute(2, 0, 1)[None], size=(max(8, int(h * k)), max(8, int(w * k))), mode="area")[0].permute(1, 2, 0)
     lin = _to_linear(small).cpu().numpy()
-    # intensite = max(R,G,B) : un rouge pur compte comme un cyan pur. Contraste local : un ilot brillant sur fond plus sombre.
+    # intensity = max(R, G, B): a pure red counts as much as a pure cyan. Local contrast: a bright island on a darker background.
     intensity = lin.max(axis=-1)
     lum = intensity
     cmax, cmin = lin.max(axis=-1), lin.min(axis=-1)
@@ -187,7 +186,7 @@ def detect_lights(img, depth, max_lamps, percentile, power_scale, zscale, aspect
         score = np.where(ex, 0.0, score)
     sam_keep = None
     confirmed = None
-    if allow is not None:  # sources designees par le texte (SAM3) ET reellement allumees
+    if allow is not None:  # sources selected by text (SAM3) AND actually lit
         al = F.interpolate(torch.from_numpy(allow)[None, None].float(), size=lum.shape, mode="area")[0, 0].numpy() > 0.2
         confirmed = _ndi.binary_dilation(al, iterations=1)
         mask = confirmed & (intensity >= 0.2)
@@ -219,14 +218,12 @@ def detect_lights(img, depth, max_lamps, percentile, power_scale, zscale, aspect
     unit_h = 1.5
     unit_w = unit_h * aspect
     blobs = []
+    cool = (cmax - cmin > 0.25 * cmax) & (lin[..., 2] >= lin[..., 0]) & (lin[..., 1] >= lin[..., 0])  # cyan/blue pixels, split from warm ones
     for i in range(1, n + 1):
         region = lab == i
         pix = region & mask
         if pix.sum() < 6:
             continue
-        mx, mn = lin.max(axis=-1), lin.min(axis=-1)
-        r_, g_, b_ = lin[..., 0], lin[..., 1], lin[..., 2]
-        cool = (mx - mn > 0.25 * mx) & (b_ >= r_) & (g_ >= r_)
         groups = [pix & cool, pix & ~cool] if (pix & cool).sum() >= 6 and (pix & ~cool).sum() >= 6 else [pix]
         for gp in groups:
             ys, xs = np.where(gp)
@@ -234,8 +231,8 @@ def detect_lights(img, depth, max_lamps, percentile, power_scale, zscale, aspect
             dval = float(d_small[min(sh - 1, cy), min(sw - 1, cx)])
             if dval >= p80 and allow is None:
                 continue  # near-camera rejection: only in contrast mode (never applied when a light mask is connected)
-            # le coeur d'une lampe est sature en blanc : la couleur se lit a sa limite avec le decor (halo, tube de neon)
-            # seuls comptent les pixels colores (sat >= 0.25) du tube/halo, jamais le coeur ecrete ; la couleur ne sert pas a la puissance
+            # the core of a lamp is clipped to white: its colour is read at its border with the scene (halo, neon tube).
+            # Only coloured pixels (sat >= 0.25) of the tube/halo count, never the clipped core; colour does not affect power.
             near = _ndi.binary_dilation(gp, iterations=4) & (sat >= 0.25) & (intensity >= 0.08)
             if exclude is not None:
                 near &= ~(ex & ~sam_keep) if sam_keep is not None else ~ex
@@ -244,19 +241,19 @@ def detect_lights(img, depth, max_lamps, percentile, power_scale, zscale, aspect
                 cn = lin[near] / (lin[near].max(axis=-1, keepdims=True) + 1e-9)
                 wgt = (sat[near] ** 2) * intensity[near]
                 col = (cn * wgt[:, None]).sum(axis=0) / (wgt.sum() + 1e-9)
-                # decor voisin d'une autre teinte (fenetre orange a cote d'un neon cyan) : on ecarte
+                # neighbouring scenery of another hue (orange window next to a cyan neon) is discarded
                 cos = (cn @ col) / (np.linalg.norm(cn, axis=-1) * np.linalg.norm(col) + 1e-9)
                 good = cos > 0.92
                 if good.sum() >= 4:
                     col = (cn[good] * wgt[good, None]).sum(axis=0) / (wgt[good].sum() + 1e-9)
             if col is None or (col.max() - col.min()) / (col.max() + 1e-9) < 0.15:
-                col = np.ones(3)  # vraie lampe blanche : pas de couleur inventee
+                col = np.ones(3)  # genuinely white lamp: no invented colour
             col = col / (col.max() + 1e-6)
             bw, bh = (xs.max() - xs.min() + 1) / sw, (ys.max() - ys.min() + 1) / sh
             blobs.append(dict(x=float(xs.mean() / sw), y=float(ys.mean() / sh), w=float(bw), h=float(bh), col=col, sc=float(score[gp].mean() * gp.sum()),
                               box=[xs.min() / sw, (xs.max() + 1) / sw, ys.min() / sh, (ys.max() + 1) / sh],
                               pw=float(np.clip(6.0 + 40.0 * max(0.1, bw * unit_w * lamp_size) * max(0.1, bh * unit_h * lamp_size), 6.0, 16.0))))
-    if merge_gap > 0 and len(blobs) > 1:  # morceaux voisins de meme teinte = une seule source ; l'energie des morceaux s'additionne
+    if merge_gap > 0 and len(blobs) > 1:  # neighbouring fragments of the same hue = one source; their energies add up
         grp = list(range(len(blobs)))
         def root(a):
             while grp[a] != a:
@@ -287,7 +284,7 @@ def detect_lights(img, depth, max_lamps, percentile, power_scale, zscale, aspect
     lamps = []
     for b in blobs[:max_lamps]:
         c = np.clip(b["col"], 0, 1) ** (1 / 2.2)
-        c = 1.0 - lamp_saturation * (1.0 - c)  # couleur ramenee vers le blanc : moins de teinte, memes volumes
+        c = 1.0 - lamp_saturation * (1.0 - c)  # colour pulled towards white: less tint, same volumes
         hexc = "#%02x%02x%02x" % tuple(int(255 * v) for v in c)
         wd, ht = max(0.1, b["w"] * unit_w * lamp_size), max(0.1, b["h"] * unit_h * lamp_size)
         lamps.append(dict(x=b["x"], y=b["y"], color=hexc, power=b["pw"], w=min(wd, 1.2), h=min(ht, 1.2), depth=-0.35, auto_depth=True))
@@ -307,6 +304,52 @@ OFFSCREEN = {
     "behind": dict(x=-0.35, y=0.15, depth=0.45, w=0.6, h=1.0),
     "front":  dict(x=0.5, y=0.45, depth=-1.4, w=1.0, h=1.0),
 }
+
+
+def _norm_color(c, where):
+    """Return a colour as '#rrggbb'. Accepts '#rgb', '#rrggbb' or the same without '#'; anything else is a clear error."""
+    s = str(c).strip().lstrip("#")
+    if len(s) == 3:
+        s = "".join(ch * 2 for ch in s)
+    if len(s) != 6 or any(ch not in "0123456789abcdefABCDEF" for ch in s):
+        raise ValueError(f"AoRASceneLights: {where}: {c!r} is not a hex colour such as #ffc070.")
+    return "#" + s.lower()
+
+
+def _parse_manual_lights(text):
+    """Parse the manual_lights JSON (a list of lights, or a single light) and check every field, with readable errors."""
+    example = '[{"x":0.7,"y":-0.05,"color":"#ffc070","power":14,"w":0.5,"h":0.5}]'
+    try:
+        data = _json.loads(text)
+    except _json.JSONDecodeError as e:
+        raise ValueError(f"AoRASceneLights: manual_lights is not valid JSON ({e.msg}, line {e.lineno}, column {e.colno}). Example: {example}") from None
+    if isinstance(data, dict):
+        data = [data]
+    if not isinstance(data, list):
+        raise ValueError(f"AoRASceneLights: manual_lights must be a JSON list of lights. Example: {example}")
+    lamps = []
+    for i, L in enumerate(data, 1):
+        if not isinstance(L, dict):
+            raise ValueError(f"AoRASceneLights: manual_lights, light {i} is not an object {{...}}. Example: {example}")
+        for key in ("x", "y"):
+            if key not in L:
+                raise ValueError(f"AoRASceneLights: manual_lights, light {i} has no \"{key}\". Example: {example}")
+        out = dict(L)
+        for key, default in (("x", None), ("y", None), ("power", 10.0), ("w", 0.4), ("h", 0.4), ("depth", -0.35)):
+            v = L.get(key, default)
+            if isinstance(v, bool) or not isinstance(v, (int, float)):
+                raise ValueError(f"AoRASceneLights: manual_lights, light {i}: \"{key}\" must be a number, got {v!r}.")
+            out[key] = float(v)
+        out["color"] = _norm_color(L.get("color", "#ffffff"), f"manual_lights, light {i}")
+        lamps.append(out)
+    return lamps
+
+
+def _check_aspect(t, h, w, name):
+    """A depth or normal map of another aspect ratio would be stretched silently: refuse it (2 % tolerance, like the masks)."""
+    th, tw = t.shape[1], t.shape[2]
+    if abs(tw / th - w / h) > 0.02 * (w / h):
+        raise ValueError(f"AoRASceneLights: {name} ({tw}x{th}) does not have the same aspect ratio as the image ({w}x{h}). Use a map computed from the same image.")
 
 
 def _fit_mask(m, h, w, name):
@@ -379,27 +422,34 @@ class AoRASceneLights:
             offscreen_1="off", offscreen_1_color="#ffd08a", offscreen_1_power=10.0,
             offscreen_2="off", offscreen_2_color="#ff3a8a", offscreen_2_power=10.0,
             offscreen_3="off", offscreen_3_color="#20e8d0", offscreen_3_power=10.0, flip_normal_x=False, merge_fragments=0.0, sam_over_person=False, light_mask_mode="assisted", large_zones=False):
+        out_dtype = image.dtype
+        image = image[..., :3].detach().cpu().float()  # RGB only (an alpha channel would break the render), float32 on the CPU
         h, w = image.shape[1], image.shape[2]
         k = max_side / max(h, w)
         rw, rh = max(64, int(round(w * k / 4)) * 4), max(64, int(round(h * k / 4)) * 4)
         if image.shape[0] != 1:
             raise ValueError(f"AoRASceneLights processes one image at a time (batch size 1), got a batch of {image.shape[0]}. Process each image separately.")
-        d1 = depth[0][..., 0].cpu().numpy()
+        _check_aspect(depth, h, w, "depth")
+        if normal is not None:
+            _check_aspect(normal, h, w, "normal")
+        d1 = depth[0][..., 0].detach().cpu().float().numpy()
         ex = None
         if exclude_mask is not None:
             m = exclude_mask if exclude_mask.dim() == 3 else exclude_mask[None]
             ex = m[0].detach().cpu().numpy().astype(np.float32)
             ex = _fit_mask(ex, h, w, "exclude_mask")
-        if ex is None or float(ex.sum()) == 0.0:
-            ex = (d1 >= np.percentile(d1, 75)).astype(np.float32)  # repli : zone la plus proche de la camera
+        user_mask = ex is not None and float(ex.sum()) > 0.0
+        if not user_mask:
+            ex = (d1 >= np.percentile(d1, 75)).astype(np.float32)  # fallback: the area closest to the camera
             if ex.shape != (h, w):  # the depth map may have another size than the image (e.g. DepthAnything resolution setting)
                 ex = F.interpolate(torch.from_numpy(ex)[None, None], size=(h, w), mode="bilinear", align_corners=False)[0, 0].numpy()
+        print("[AoRA Scene Lights] character area: " + ("exclude_mask" if user_mask else "fallback = nearest 25 % of the depth map (connect exclude_mask for a reliable result)"))
         bg = ex < 0.5
         bg_med = float(np.median(_lum(_to_linear(image[0].cpu()[torch.from_numpy(bg)])).numpy())) if bg.any() else 0.1
         if ambient <= 0.0:
             ambient = float(np.clip(0.03 + 1.5 * bg_med, 0.04, 0.5))
         print("[AoRA Scene Lights] median background luminance =", round(bg_med, 3), "-> ambient", round(ambient, 2))
-        light_strength = light_strength * float(np.clip(0.04 / (bg_med + 0.02), 0.25, 1.0))  # scene deja claire : lampes moins fortes
+        light_strength = light_strength * float(np.clip(0.04 / (bg_med + 0.02), 0.25, 1.0))  # already bright scene: weaker lamps
         al_np = None
         if light_mask is not None:
             lm = light_mask if light_mask.dim() == 3 else light_mask[None]
@@ -407,18 +457,18 @@ class AoRASceneLights:
             al_np = _fit_mask(al_np, h, w, "light_mask")
             if al_np.max() <= 0:
                 print("[AoRA Scene Lights] WARNING: Light mask is empty. Falling back to contrast-based detection. Check the segmentation prompt and mask.")
-                al_np = None  # SAM3 n'a rien trouve : on retombe sur la detection par contraste
+                al_np = None  # SAM3 found nothing: fall back to contrast-based detection
         lamps = detect_lights(image[0].cpu(), d1, max_lights, detect_percentile, light_strength, depth_scale, w / h, exclude=ex, lamp_size=lamp_size, allow=al_np, lamp_saturation=lamp_saturation, merge_gap=merge_fragments, sam_over_person=sam_over_person, mask_mode=light_mask_mode, large_zones=large_zones) if max_lights > 0 else []
         for kind, col, pw in ((offscreen_1, offscreen_1_color, offscreen_1_power), (offscreen_2, offscreen_2_color, offscreen_2_power),
                               (offscreen_3, offscreen_3_color, offscreen_3_power)):
             if kind != "off" and pw > 0:
-                lamps.append(dict(OFFSCREEN[kind], color=col, power=pw * light_strength))
+                lamps.append(dict(OFFSCREEN[kind], color=_norm_color(col, kind + " offscreen light"), power=pw * light_strength))
         if manual_lights.strip():
-            lamps += _json.loads(manual_lights)
+            lamps += _parse_manual_lights(manual_lights)
         if not lamps:
             print("[AoRA Scene Lights] no source: image unchanged")
             return (image, image)
-        nrm = normal[0][..., :3].cpu() if normal is not None else None
+        nrm = normal[0][..., :3].detach().cpu().float() if normal is not None else None
         lit_t = render_native(image[0].cpu(), nrm, d1, lamps, ambient, depth_scale, normal_strength if normal is not None else 1.0, (rw, rh), shadows=contact_shadows, ao=ambient_occlusion, relief=shadow_relief, bounce=bounce, specular=specular, rough=roughness, delight=delight, depth_mix=lamp_depth, flip_x=flip_normal_x)
         lit = F.interpolate(lit_t.permute(2, 0, 1)[None], size=(h, w), mode="bicubic", align_corners=False)[0].permute(1, 2, 0).clamp(0, 1).numpy()
         if match_exposure:
@@ -427,22 +477,30 @@ class AoRASceneLights:
             lit_l = _lum(_to_linear(lit_t)).mean().item()
             gain = float(np.clip(base_l / (lit_l + 1e-6), 0.5, 12.0))
             lit_lin = _to_linear(lit_t) * gain
-            peak = lit_lin.max(dim=-1, keepdim=True).values.clamp(min=1e-6)  # compresse la valeur max sans changer la teinte (le plafond par canal delavait les zones eclairees)
+            peak = lit_lin.max(dim=-1, keepdim=True).values.clamp(min=1e-6)  # compresses the peak value without shifting hue (a per-channel ceiling washed out the lit areas)
             lit = _to_srgb(lit_lin * torch.where(peak > 0.8, (0.8 + 0.2 * torch.tanh((peak - 0.8) / 0.2)) / peak, torch.ones_like(peak))).numpy()
             print("[AoRA Scene Lights] exposure matching: linear gain x%.2f" % gain)
         base_lin = _to_linear(image[0].cpu())
         ratio = ((_to_linear(torch.from_numpy(lit)) + 0.01) / (base_lin + 0.01)).clamp(shadow_floor, 3.0)
-        hi = ((image[0].cpu().max(dim=-1).values - 0.70) / 0.20).clamp(0, 1)  # bright pixels (lamps, glowing signs) are never darkened by the new lighting, wherever they are
-        hi = (hi * hi * (3 - 2 * hi))[..., None]
-        ratio = ratio * (1 - hi) + ratio.clamp(min=1.0) * hi
         pm = torch.from_numpy(ex)[None, None]
         r_ = max(3, int(0.015 * max(h, w))) | 1
         pm = F.avg_pool2d(F.max_pool2d(pm, r_, 1, r_ // 2), r_, 1, r_ // 2)[0, 0]
+        # Bright pixels (lamps, glowing signs) are never darkened by the new lighting. With a real person mask this applies only
+        # outside the character, so bright skin and white clothes still receive shadows; without one (nearest-25 % fallback,
+        # which can contain a foreground lamp) it applies everywhere.
+        hi = ((image[0].cpu().max(dim=-1).values - 0.70) / 0.20).clamp(0, 1)
+        hi = hi * hi * (3 - 2 * hi)
+        if user_mask:
+            hi = hi * (1 - pm)
+        hi = hi[..., None]
+        ratio = ratio * (1 - hi) + ratio.clamp(min=1.0) * hi
         smooth = ((image[0].cpu().max(dim=-1).values - 0.80) / 0.17).clamp(0, 1)
         wgt = background_influence + (1 - background_influence) * pm
-        wgt = wgt * (1 - (1 - pm) * smooth * smooth * (3 - 2 * smooth))  # sources et hautes lumieres du decor : intactes
+        wgt = wgt * (1 - (1 - pm) * smooth * smooth * (3 - 2 * smooth))  # light sources and highlights of the background: left untouched
         lit = _to_srgb(base_lin * ratio ** wgt[..., None]).numpy()
         dbg = image[0].cpu().numpy().copy()
+        # the area treated as the character (exclude_mask, or the depth fallback) is tinted blue, so a lamp caught in it is visible
+        dbg = np.where((ex > 0.5)[..., None], dbg * 0.7 + np.array([0.15, 0.3, 0.9], np.float32) * 0.3, dbg).astype(np.float32)
         yy, xx = np.mgrid[0:h, 0:w]
         for L in lamps:
             cx, cy = L["x"] * w, L["y"] * h
@@ -450,14 +508,14 @@ class AoRASceneLights:
             c = tuple(int(L["color"].lstrip("#")[i:i + 2], 16) / 255.0 for i in (0, 2, 4))
             dbg[ring] = c
         print("[AoRA Scene Lights]", len(lamps), "sources:", [(round(L["x"], 2), round(L["y"], 2), L["color"], round(L["power"], 1)) for L in lamps])
-        return (torch.from_numpy(lit)[None].to(image.dtype), torch.from_numpy(dbg)[None].to(image.dtype))
+        return (torch.from_numpy(lit)[None].to(out_dtype), torch.from_numpy(dbg)[None].to(out_dtype))
 
 
 class AoRALightRestore:
-    """Rend a une image repeinte la lumiere basse frequence d'une image de reference (sortie du noeud de lumiere).
-    Rapport reference / repeinte : seule la difference manquante est restauree (une 2e application ne change presque rien).
-    Luminosite et couleur ont chacune leur intensite ; le lissage suit les bords (filtre guide) et un masque optionnel
-    separe personnage et decor pour que les couleurs ne debordent pas de l'un sur l'autre."""
+    """Gives back to a repainted image the low-frequency light of a reference image (output of the lighting node).
+    Ratio reference / repainted: only the missing difference is restored. Brightness and colour have separate strengths;
+    the smoothing follows edges (guided filter) and an optional mask separates character and background so that colours
+    do not bleed from one into the other."""
     @classmethod
     def INPUT_TYPES(cls):
         return {"required": {
@@ -475,8 +533,10 @@ class AoRALightRestore:
     CATEGORY = "AoRA"
 
     def run(self, image, reference, strength, radius, color_strength=0.5, mask=None):
+        out_dtype = image.dtype
+        image, reference = image[..., :3].float(), reference[..., :3].float()
         h, w = image.shape[1], image.shape[2]
-        # une reference ou un masque de proportions differentes serait etire sans le dire : on refuse
+        # a reference or mask of another aspect ratio would be stretched silently: refuse it
         def _check(name, hh, ww):
             if abs(hh / ww - h / w) > 0.02 * (h / w):
                 raise ValueError(f"AoRALightRestore: {name} ({ww}x{hh}) does not have the same aspect ratio as the image ({w}x{h}). "
@@ -494,7 +554,7 @@ class AoRALightRestore:
         if mask is not None:
             m =F.interpolate((mask if mask.dim() == 3 else mask[None])[:1, None].float(), size=(h, w), mode="bilinear", align_corners=False)[0].permute(1, 2, 0)[None].clamp(0, 1)
 
-        def smooth(x):  # moyenne locale, calculee separement dans le personnage et le decor
+        def smooth(x):  # local mean, computed separately inside the character and the background
             if m is None:
                 return box(x)
             return box(x * m) / (box(m) + 1e-4) * m + box(x * (1 - m)) / (box(1 - m) + 1e-4) * (1 - m)
@@ -503,7 +563,7 @@ class AoRALightRestore:
         guide = _lum(image[..., :3])[..., None]
         gm, gv = box(guide), box(guide * guide) - box(guide) ** 2
 
-        def guided(p):  # filtre guide : la correction ne traverse pas les contours de l'image repeinte
+        def guided(p):  # guided filter: the correction does not cross the edges of the repainted image
             a = (box(guide * p) - gm * box(p)) / (gv + 1e-3)
             return box(a) * guide + box(box(p) - a * gm)
 
@@ -513,7 +573,7 @@ class AoRALightRestore:
         cref, cimg = smooth(_to_linear(ref)) + 0.01, smooth(lin) + 0.01
         tint = guided((cref / cref.mean(-1, keepdim=True)) / (cimg / cimg.mean(-1, keepdim=True))).clamp(0.5, 2.0)
         lin = lin * (1.0 + color_strength * (tint - 1.0))
-        return (_to_srgb(lin).clamp(0, 1).to(image.dtype),)
+        return (_to_srgb(lin).clamp(0, 1).to(out_dtype),)
 
 
 class AoRASceneLightsSimple:
