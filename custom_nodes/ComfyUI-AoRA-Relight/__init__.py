@@ -352,6 +352,16 @@ def _check_aspect(t, h, w, name):
         raise ValueError(f"AoRASceneLights: {name} ({tw}x{th}) does not have the same aspect ratio as the image ({w}x{h}). Use a map computed from the same image.")
 
 
+def _depth_person_area(d):
+    """Character area guessed from the depth map when no person mask is connected: grown from the nearest 5 % of pixels,
+    stopped at depth jumps and at the farther 40 %. Falls back to the nearest 25 % if the result is tiny."""
+    g = np.hypot(*np.gradient(_ndi.gaussian_filter(d, 2)))
+    grow = _ndi.binary_propagation(d >= np.percentile(d, 95), mask=(g <= np.percentile(g, 90)) & (d >= np.percentile(d, 40)))
+    if grow.mean() < 0.05:
+        grow = d >= np.percentile(d, 75)
+    return grow.astype(np.float32)
+
+
 def _fit_mask(m, h, w, name):
     """Resize a mask to the image size after checking that the aspect ratio matches (2 % tolerance)."""
     if m.shape == (h, w):
@@ -440,10 +450,10 @@ class AoRASceneLights:
             ex = _fit_mask(ex, h, w, "exclude_mask")
         user_mask = ex is not None and float(ex.sum()) > 0.0
         if not user_mask:
-            ex = (d1 >= np.percentile(d1, 75)).astype(np.float32)  # fallback: the area closest to the camera
+            ex = _depth_person_area(d1)  # fallback: the area closest to the camera
             if ex.shape != (h, w):  # the depth map may have another size than the image (e.g. DepthAnything resolution setting)
                 ex = F.interpolate(torch.from_numpy(ex)[None, None], size=(h, w), mode="bilinear", align_corners=False)[0, 0].numpy()
-        print("[AoRA Scene Lights] character area: " + ("exclude_mask" if user_mask else "fallback = nearest 25 % of the depth map (connect exclude_mask for a reliable result)"))
+        print("[AoRA Scene Lights] character area: " + ("exclude_mask" if user_mask else "guessed from the depth map (connect exclude_mask for a reliable result)"))
         bg = ex < 0.5
         bg_med = float(np.median(_lum(_to_linear(image[0].cpu()[torch.from_numpy(bg)])).numpy())) if bg.any() else 0.1
         if ambient <= 0.0:
