@@ -1,12 +1,19 @@
 # AoRA Relight (test version)
 
-**Version v0.1.0-alpha.3**
+**Version v0.1.0-alpha.4**
 
 Automatic coloured lighting for a generated image. `AoRASceneLights` detects light sources (neon signs, lamps), relights the character with a native torch renderer, and `AoRALightRestore` puts that lighting back after repainting and upscaling. **See [NODE_REFERENCE.md](NODE_REFERENCE.md) for a full explanation of every node and every setting.**
 
 It adjusts the lighting already present in the image. It does not rebuild the scene and does not reliably remove old lights or shadows.
 
 **This is a test version, not a final release.**
+
+## What's new in alpha.4
+This version improves the estimate of the character area when no person mask is connected, and fixes how the new shadows are applied to the character's bright areas (light skin, blond hair, light clothes) when a person mask is connected. Visual changes can stay subtle: the node harmonises the existing lighting, it does not transform it. It also gives clearer error messages for `manual_lights`, colours and mismatched depth or normal maps, and the `detected_sources` debug image now shows the area treated as the character.
+
+Development continues. Possible directions include better light-source detection, fewer reflections taken for lamps, and more consistent handling of light and shadow. These directions are experimental, with no guaranteed schedule.
+
+Feedback, positive or negative, will help shape the next versions.
 
 ## Example workflow
 ![Example workflow](AoRA_exemple_txt2img_simple.png)
@@ -49,12 +56,12 @@ Advanced node: `merge_fragments` (0 = off): no net benefit shown. `sam_over_pers
 
 ## Known limits
 - Test version: few tests (one image and one seed per scene).
-- Detection is not reliable yet: some visible light sources can be missed, and reflections (for example on the floor) can be taken for lamps. On one test image, the two large neon signs were not detected without masks, while floor reflections were. See "Detection notes" in [NODE_REFERENCE.md](NODE_REFERENCE.md).
+- Detection is not reliable yet: some visible light sources can be missed, and reflections (for example on the floor) can be taken for lamps, even with a correct person mask. On one test image, the two large neon signs were not detected without masks, while floor reflections were. See "Detection notes" in [NODE_REFERENCE.md](NODE_REFERENCE.md).
 - Connect a normal map (DSINE) for the best result: without it, the shading uses normals derived from the depth map (smoothed, less precise).
 - The effect can be subtle: on that same image the character got about 10 to 20 % brighter, mostly in blue, and the walls and floor did not change.
 - Without person and light masks, detection is by contrast only and is less reliable.
 - A person mask that overflows onto the background gives wrong results; use a tight mask.
-- Without `exclude_mask`, the character area is guessed from the depth map (it is tinted blue in the `detected_sources` debug image). It can miss part of the person or include a large object in the foreground. Connect a person mask when the scene has one.
+- Without `exclude_mask`, the character area is only an estimate from the depth map, not a segmentation (it is tinted blue in the `detected_sources` debug image). On the 5 test scenes it still missed 7 to 31 % of the person (most in a low-angle shot) and spilled onto 1 to 9 % of the background, mostly the floor in the foreground; an object at the same depth as the character is included. Connect a person mask when the scene has one.
 - Details can change during repaint and upscaling. The final restoration gives back the low-frequency light (brightness and colour), so neon signs regain contrast and glow; it does not reconstruct lost details.
 - Red-left / blue-right light separation stays weak on a face.
 - Path-traced rendering is not included.
