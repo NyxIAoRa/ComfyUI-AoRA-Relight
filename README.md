@@ -8,6 +8,11 @@ It adjusts the lighting already present in the image. It does not rebuild the sc
 
 **This is a test version, not a final release.**
 
+## Before / after
+<img src="docs/before_after_alpha4.webp" alt="Before and after AoRA Relight alpha.4 on a neon street scene" width="384">
+
+Original image compared with the output of the simple `AoRA Scene Lights` node in alpha.4, default settings, person mask connected. One example scene; the strength of the effect varies from image to image.
+
 ## What's new in alpha.4
 This version improves the estimate of the character area when no person mask is connected, and fixes how the new shadows are applied to the character's bright areas (light skin, blond hair, light clothes) when a person mask is connected. Visual changes can stay subtle: the node harmonises the existing lighting, it does not transform it. It also gives clearer error messages for `manual_lights`, colours and mismatched depth or normal maps, and the `detected_sources` debug image now shows the area treated as the character.
 
