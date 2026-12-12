@@ -19,9 +19,10 @@ The example `workflows/AoRA_exemple_txt2img_simple.json` uses the simple Scene L
 
 ### Position in the chain
 ```
-generation -> VAE Decode -> [AoRA Scene Lights] -> repaint (optional) -> upscaling / details (optional) -> [AoRA Light Restore] -> Save Image
+generation -> VAE Decode -> [AoRA Scene Lights] -> second pass / repaint (recommended) -> upscaling / details (optional) -> [AoRA Light Restore] (optional) -> Save Image
 ```
 - **AoRA Scene Lights goes right after the image is generated**, before any repaint, upscaling or detailer.
+- **Follow Scene Lights with a second pass** (VAE Encode, then a KSampler at low denoise, about 0.3 to 0.5): the raw `lit_image` is a lighting guide that the model redraws into clean lighting. See "Why a second pass" in the README.
 - **AoRA Light Restore is the final step**: put it after the repaint, the upscaling and the detailers, just before saving. Placed earlier, the later steps would erase again the light it restored.
 
 ### AoRA Scene Lights (simple or advanced)
@@ -135,12 +136,12 @@ The minimal wiring is `image` + `depth` for Scene Lights and `image` + `referenc
 ## 3. Typical full pipeline
 1. **Generation** of the image (and any background composition).
 2. **AoRA Scene Lights**: image, DepthAnything V2 depth, DSINE normals, optionally a person mask (`exclude_mask`) and a SAM3 mask of lamps / neon signs (`light_mask`).
-3. **Repaint** (optional): the lit image is re-encoded and repainted by a KSampler at low denoise (about 0.3), ideally only inside a mask around the person.
+3. **Second pass / repaint** (recommended): the lit image is re-encoded and repainted by a KSampler at low denoise (about 0.3 to 0.5), on the whole image or only inside a mask around the person.
 4. **Upscaling and details** (optional).
 5. **AoRA Light Restore** (final step): compares the final image with the output of step 2 (`reference`) and gives back the lighting.
 6. **Save**.
 
-The simple example in `workflows/` covers steps 1, 2 and 6 only (no repaint, so no Light Restore).
+The simple example in `workflows/` covers steps 1, 2, 3 (a whole-image second pass at denoise 0.4) and 6. With only this second pass, Light Restore is not needed.
 
 Limits: a person mask that overflows onto the background gives wrong results; details can change during repaint and upscaling; tests are few (one image and one seed per scene).
 

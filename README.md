@@ -23,13 +23,18 @@ Feedback, positive or negative, will help shape the next versions.
 ## Example workflow
 ![Example workflow](AoRA_exemple_txt2img_simple.png)
 
+## Why a second pass
+AoRA Scene Lights does not redraw the image. It estimates the 3D shape of the scene (depth and normals), places virtual lamps where it finds light sources, and adds or removes light pixel by pixel, like a lighting layer. The raw `lit_image` therefore looks pasted on: the light is computed as a soft map that can spill past the character's outline (a halo), the lamp colour is spread evenly, and the light map can show blocky edges. The drawing itself (line art, painted shadows, highlights) is unchanged.
+
+A second pass (VAE Encode, then a KSampler on the same model and prompts at low denoise, about 0.3 to 0.5) gives this image back to the diffusion model. The model reads the added light as a guide (brighter and warmer here, darker there) and redraws the image with it: real highlights on the skin, a clean rim light along the outline, shadows that match the style. The halo is part of that guide: it is what tells the model where to draw a rim light. In short, the node decides where the light goes and what colour it is, and the second pass draws it properly. Keep the denoise low: too high, and the model forgets the guide and makes its own lighting. The example uses 0.4.
+
 ## Contents
 - `custom_nodes/ComfyUI-AoRA-Relight/`: the node pack (one Python file), declaring 4 nodes:
   - Simple nodes (start here): `AoRA Scene Lights` and `AoRA Light Restore (final step)`.
   - Advanced nodes: `AoRA Scene Lights Advanced` and `AoRA Light Restore Advanced (final step)`.
   - Python dependencies are the ones ComfyUI already ships (torch, numpy, scipy).
 - [`NODE_REFERENCE.md`](NODE_REFERENCE.md): what each node and each input does, and how to wire them.
-- `workflows/AoRA_exemple_txt2img_simple.json` and `AoRA_exemple_txt2img_simple.png`: minimal example using the **simple** node (text to image, KSampler, depth, normals, AoRA Scene Lights, save). Select a compatible diffusion model, text encoder and VAE in its loaders before running. Model weights are not included. This example is configured for Anima; other model families may require workflow changes.
+- `workflows/AoRA_exemple_txt2img_simple.json` and `AoRA_exemple_txt2img_simple.png`: minimal example using the **simple** node (text to image, KSampler, depth, normals, AoRA Scene Lights, then a low-denoise second pass and save). Select a compatible diffusion model, text encoder and VAE in its loaders before running. Model weights are not included. This example is configured for Anima; other model families may require workflow changes.
 
 ## Requirements for the example workflow
 - A recent ComfyUI. The relighting nodes need no extra pack (torch, numpy and scipy ship with ComfyUI).
@@ -46,7 +51,7 @@ Feedback, positive or negative, will help shape the next versions.
 The nodes are meant to be dropped into **your own** workflow; the example is only a starting point.
 1. Add **AoRA Scene Lights** right after the image is generated (or composed), before any repaint. Connect `image`, a DepthAnything V2 `depth` map and, if you can, DSINE `normal`.
 2. Add **AoRA Light Restore (final step)** at the very end of your chain, just before saving. Connect your final image to `image` and the `lit_image` output of Scene Lights to `reference`.
-3. If you do not repaint or upscale, you do not need Light Restore: the `lit_image` output is already the lit result.
+3. Follow Scene Lights with at least a light second pass (VAE Encode, then a KSampler at low denoise, about 0.3 to 0.5), as in the example: see "Why a second pass". The raw `lit_image` is a lighting guide, not a finished image. If your chain is only this second pass, you do not need Light Restore.
 4. Optional masks (person, lamps / neon signs) make detection more reliable. See section 0 of [`NODE_REFERENCE.md`](NODE_REFERENCE.md) for every connection.
 
 ## Wiring
