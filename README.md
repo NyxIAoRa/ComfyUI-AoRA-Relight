@@ -76,6 +76,9 @@ Advanced node: `merge_fragments` (0 = off): no net benefit shown. `sam_over_pers
 - Red-left / blue-right light separation stays weak on a face.
 - Path-traced rendering is not included.
 
+## Support development
+If you find AoRA Relight useful, you can support its development on [Ko-fi](https://ko-fi.com/nyxiaora). Thank you!
+
 ## License
 AoRA Relight (the code in `custom_nodes/ComfyUI-AoRA-Relight/`) is released under the GNU General Public License v3.0 (see `LICENSE`). The node packs and models used by the example workflow are not part of this repository and keep their own licenses and terms of use.
 
