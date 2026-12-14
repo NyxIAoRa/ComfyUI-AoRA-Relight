@@ -83,4 +83,4 @@ If you find AoRA Relight useful, you can support its development on [Ko-fi](http
 AoRA Relight (the code in `custom_nodes/ComfyUI-AoRA-Relight/`) is released under the GNU General Public License v3.0 (see `LICENSE`). The node packs and models used by the example workflow are not part of this repository and keep their own licenses and terms of use.
 
 ## Credits
-Developed with the assistance of Claude. Decisions, validation and maintenance are handled by the AoRA team.
+Developed with the assistance of Codex. Decisions, validation and maintenance are handled by the AoRA team.
